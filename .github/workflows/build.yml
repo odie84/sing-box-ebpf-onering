@@ -25,7 +25,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p embed /tmp/sb-dl
-          gh release download --repo reF1nd/sing-box-releases --pattern '*linux-arm64*tar.gz' -D /tmp/sb-dl
+          gh release download --repo reF1nd/sing-box-releases --pattern '*linux-arm64-musl.tar.gz' -D /tmp/sb-dl
           tar -xzf /tmp/sb-dl/*.tar.gz -C /tmp/sb-dl
           find /tmp/sb-dl -type f -name 'sing-box' -exec cp {} embed/sing-box-ebpf-arm64 \;
           find meow-repo . -maxdepth 3 -type f -name '*onering-engine*' ! -path './embed/*' -exec cp {} embed/ \;
