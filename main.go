@@ -70,8 +70,11 @@ func rewriteOneRingConfig(raw []byte) ([]byte, []byte, bool) {
 		return raw, nil, false
 	}
 
-	var orProxies []map[string]interface{}
+	var xrayInbounds []interface{}
+	var xrayOutbounds []interface{}
+	var xrayRules []interface{}
 	var newOuts []interface{}
+	basePort := 10810
 	hasOneRing := false
 
 	for _, item := range outs {
@@ -84,69 +87,171 @@ func rewriteOneRingConfig(raw []byte) ([]byte, []byte, bool) {
 		sni, _ := tlsMap["server_name"].(string)
 		if hasTLS && strings.HasPrefix(sni, "onering:") {
 			hasOneRing = true
-			tag, _ := ob["tag"].(string)
-			if tag == "" {
-				tag = fmt.Sprintf("or-%d", len(orProxies))
-			}
+			localPort := basePort + len(xrayOutbounds)
+			inTag := fmt.Sprintf("in-%d", localPort)
+			outTag := fmt.Sprintf("out-%d", localPort)
 
-			orOb := map[string]interface{}{
-				"name":   tag,
-				"type":   ob["type"],
-				"server": ob["server"],
-				"port":   ob["server_port"],
-				"tls":    true,
-				"sni":    sni,
-			}
-			if u, ok := ob["uuid"]; ok {
-				orOb["uuid"] = u
-			}
-			if p, ok := ob["password"]; ok {
-				orOb["password"] = p
-			}
-			if c, ok := ob["cipher"]; ok {
-				orOb["cipher"] = c
-			}
+			xrayInbounds = append(xrayInbounds, map[string]interface{}{
+				"tag":      inTag,
+				"listen":   "127.0.0.1",
+				"port":     localPort,
+				"protocol": "socks",
+				"settings": map[string]interface{}{
+					"auth": "noauth",
+					"udp":  true,
+					"ip":   "127.0.0.1",
+				},
+			})
+
+			fp := "chrome"
 			if utls, ok := tlsMap["utls"].(map[string]interface{}); ok {
-				if fp, ok := utls["fingerprint"]; ok {
-					orOb["client-fingerprint"] = fp
+				if f, ok := utls["fingerprint"].(string); ok && f != "" {
+					fp = f
 				}
 			}
+			tlsSettings := map[string]interface{}{
+				"serverName":  sni,
+				"fingerprint": fp,
+			}
+			if alpn, ok := tlsMap["alpn"]; ok {
+				tlsSettings["alpn"] = alpn
+			}
+
+			stream := map[string]interface{}{
+				"sockopt":     map[string]interface{}{"mark": 666},
+				"security":    "tls",
+				"tlsSettings": tlsSettings,
+			}
+
 			if tr, ok := ob["transport"].(map[string]interface{}); ok {
 				tType, _ := tr["type"].(string)
-				orOb["network"] = tType
-				if tType == "ws" {
-					wsOpts := map[string]interface{}{}
-					if path, ok := tr["path"]; ok {
-						wsOpts["path"] = path
+				stream["network"] = tType
+				switch tType {
+				case "ws":
+					ws := map[string]interface{}{}
+					if p, ok := tr["path"]; ok {
+						ws["path"] = p
 					}
-					if hdrs, ok := tr["headers"]; ok {
-						wsOpts["headers"] = hdrs
+					if h, ok := tr["headers"]; ok {
+						ws["headers"] = h
 					}
-					orOb["ws-opts"] = wsOpts
-				} else if tType == "grpc" {
-					grpcOpts := map[string]interface{}{}
+					stream["wsSettings"] = ws
+				case "httpupgrade":
+					hu := map[string]interface{}{}
+					if p, ok := tr["path"]; ok {
+						hu["path"] = p
+					}
+					if h, ok := tr["headers"].(map[string]interface{}); ok {
+						if host, ok := h["Host"]; ok {
+							hu["host"] = host
+						}
+					}
+					stream["httpupgradeSettings"] = hu
+				case "grpc":
+					gr := map[string]interface{}{}
 					if sn, ok := tr["service_name"]; ok {
-						grpcOpts["grpc-service-name"] = sn
+						gr["serviceName"] = sn
 					}
-					orOb["grpc-opts"] = grpcOpts
+					stream["grpcSettings"] = gr
+				case "xhttp", "splithttp":
+					stream["network"] = "xhttp"
+					xh := map[string]interface{}{}
+					if p, ok := tr["path"]; ok {
+						xh["path"] = p
+					}
+					if h, ok := tr["host"]; ok {
+						xh["host"] = h
+					}
+					if m, ok := tr["mode"]; ok {
+						xh["mode"] = m
+					}
+					stream["xhttpSettings"] = xh
 				}
+			} else {
+				stream["network"] = "tcp"
 			}
-			orProxies = append(orProxies, orOb)
 
-			socksOut := map[string]interface{}{
+			obType, _ := ob["type"].(string)
+			switch obType {
+			case "vless":
+				user := map[string]interface{}{
+					"id":         ob["uuid"],
+					"encryption": "none",
+				}
+				if fl, ok := ob["flow"].(string); ok && fl != "" {
+					user["flow"] = fl
+				}
+				xrayOutbounds = append(xrayOutbounds, map[string]interface{}{
+					"tag":      outTag,
+					"protocol": "vless",
+					"settings": map[string]interface{}{
+						"vnext": []interface{}{
+							map[string]interface{}{
+								"address": ob["server"],
+								"port":    ob["server_port"],
+								"users":   []interface{}{user},
+							},
+						},
+					},
+					"streamSettings": stream,
+				})
+			case "vmess":
+				xrayOutbounds = append(xrayOutbounds, map[string]interface{}{
+					"tag":      outTag,
+					"protocol": "vmess",
+					"settings": map[string]interface{}{
+						"vnext": []interface{}{
+							map[string]interface{}{
+								"address": ob["server"],
+								"port":    ob["server_port"],
+								"users": []interface{}{
+									map[string]interface{}{
+										"id":       ob["uuid"],
+										"security": "auto",
+									},
+								},
+							},
+						},
+					},
+					"streamSettings": stream,
+				})
+			case "trojan":
+				xrayOutbounds = append(xrayOutbounds, map[string]interface{}{
+					"tag":      outTag,
+					"protocol": "trojan",
+					"settings": map[string]interface{}{
+						"servers": []interface{}{
+							map[string]interface{}{
+								"address":  ob["server"],
+								"port":     ob["server_port"],
+								"password": ob["password"],
+							},
+						},
+					},
+					"streamSettings": stream,
+				})
+			}
+
+			xrayRules = append(xrayRules, map[string]interface{}{
+				"type":        "field",
+				"inboundTag":  []string{inTag},
+				"outboundTag": outTag,
+			})
+
+			tag, _ := ob["tag"].(string)
+			newOuts = append(newOuts, map[string]interface{}{
 				"type":        "socks",
 				"tag":         tag,
 				"server":      "127.0.0.1",
-				"server_port": 10809,
+				"server_port": localPort,
 				"version":     "5",
-			}
-			newOuts = append(newOuts, socksOut)
+			})
 		} else {
 			newOuts = append(newOuts, ob)
 		}
 	}
 
-	if !hasOneRing {
+	if !hasOneRing || len(xrayOutbounds) == 0 {
 		return raw, nil, false
 	}
 
@@ -156,33 +261,20 @@ func rewriteOneRingConfig(raw []byte) ([]byte, []byte, bool) {
 		return raw, nil, false
 	}
 
-	var yamlLines []string
-	yamlLines = append(yamlLines, "mixed-port: 10809")
-	yamlLines = append(yamlLines, "bind-address: 127.0.0.1")
-	yamlLines = append(yamlLines, "mode: global")
-	yamlLines = append(yamlLines, "log-level: warning")
-	yamlLines = append(yamlLines, "ipv6: false")
-	yamlLines = append(yamlLines, "proxies:")
-
-	var proxyNames []string
-	for _, p := range orProxies {
-		pBytes, _ := json.Marshal(p)
-		yamlLines = append(yamlLines, "  - "+string(pBytes))
-		if n, ok := p["name"].(string); ok {
-			proxyNames = append(proxyNames, n)
-		}
+	xrayCfg := map[string]interface{}{
+		"log":       map[string]interface{}{"loglevel": "warning"},
+		"inbounds":  xrayInbounds,
+		"outbounds": xrayOutbounds,
+		"routing": map[string]interface{}{
+			"rules": xrayRules,
+		},
+	}
+	orJSON, err := json.MarshalIndent(xrayCfg, "", "  ")
+	if err != nil {
+		return raw, nil, false
 	}
 
-	yamlLines = append(yamlLines, "proxy-groups:")
-	grp := map[string]interface{}{
-		"name":    "GLOBAL",
-		"type":    "select",
-		"proxies": proxyNames,
-	}
-	gBytes, _ := json.Marshal(grp)
-	yamlLines = append(yamlLines, "  - "+string(gBytes))
-
-	return sbJSON, []byte(strings.Join(yamlLines, "\n") + "\n"), true
+	return sbJSON, orJSON, true
 }
 
 func main() {
@@ -209,7 +301,7 @@ func main() {
 
 	if cfgIdx != -1 {
 		if raw, err := os.ReadFile(args[cfgIdx]); err == nil {
-			sbJSON, orYAML, hasOR := rewriteOneRingConfig(raw)
+			sbJSON, orJSON, hasOR := rewriteOneRingConfig(raw)
 			if hasOR {
 				patchedSB := fmt.Sprintf("/tmp/.sb-cfg-%d.json", pid)
 				_ = os.WriteFile(patchedSB, sbJSON, 0600)
@@ -217,19 +309,19 @@ func main() {
 				args[cfgIdx] = patchedSB
 
 				if isRun {
-					patchedOR := fmt.Sprintf("/tmp/.sb-or-%d.yaml", pid)
-					_ = os.WriteFile(patchedOR, orYAML, 0600)
+					patchedOR := fmt.Sprintf("/tmp/.sb-or-%d.json", pid)
+					_ = os.WriteFile(patchedOR, orJSON, 0600)
 					defer os.Remove(patchedOR)
 
 					if orFile, err := createMemFD("onering-engine", embeddedOneRing); err == nil {
-						orCmd = exec.CommandContext(ctx, "/proc/self/fd/3", "-f", patchedOR)
+						orCmd = exec.CommandContext(ctx, "/proc/self/fd/3", "run", "-c", patchedOR)
 						orCmd.ExtraFiles = []*os.File{orFile}
 						orCmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 						orCmd.Stdout = os.Stdout
 						orCmd.Stderr = os.Stderr
 						_ = orCmd.Start()
 						_ = orFile.Close()
-						waitPortReady("127.0.0.1:10809", 5*time.Second)
+						waitPortReady("127.0.0.1:10810", 5*time.Second)
 					}
 				}
 			}
