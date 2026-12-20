@@ -21,14 +21,12 @@ jobs:
         with:
           go-version: '1.25.5'
       - name: Fetch sing-box-ebpf & OneRing engine (arm64)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p embed /tmp/sb-dl
-          REPO="reF1nd/sing-box-releases"
-          TAG=$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com{REPO}/releases/latest" | xargs basename)
-          VER="${TAG#v}"
-          (curl -fsSL "https://github.com{REPO}/releases/download/${TAG}/sing-box-${VER}-linux-arm64-musl.tar.gz" -o /tmp/sb-dl/sb.tgz || \
-           curl -fsSL "https://github.com{REPO}/releases/download/${TAG}/sing-box-${VER}-linux-arm64.tar.gz" -o /tmp/sb-dl/sb.tgz)
-          tar -xzf /tmp/sb-dl/sb.tgz -C /tmp/sb-dl
+          gh release download --repo reF1nd/sing-box-releases --pattern '*linux-arm64*tar.gz' -D /tmp/sb-dl
+          tar -xzf /tmp/sb-dl/*.tar.gz -C /tmp/sb-dl
           find /tmp/sb-dl -type f -name 'sing-box' -exec cp {} embed/sing-box-ebpf-arm64 \;
           find meow-repo . -maxdepth 3 -type f -name '*onering-engine*' ! -path './embed/*' -exec cp {} embed/ \;
           [ -f embed/onering-engine-arm64.gz ] && gzip -df embed/onering-engine-arm64.gz
