@@ -1,47 +1,52 @@
-name: Build & Release sing-box-ebpf-onering (arm64)
-on:
-  workflow_dispatch:
-  push:
-    branches: [ main, master ]
+name: Build Native sing-box eBPF + OneRing (ARM64)
 
-permissions:
-  contents: write
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: ${{ github.repository_owner }}/meow-onering
-          path: meow-repo
-          clean: false
-      - uses: actions/setup-go@v5
+      - name: Set up Go
+        uses: actions/setup-go@v5
         with:
           go-version: '1.25.5'
-      - name: Fetch sing-box-ebpf & OneRing engine (arm64)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p embed /tmp/sb-dl
-          gh release download --repo reF1nd/sing-box-releases --pattern '*linux-arm64-musl.tar.gz' -D /tmp/sb-dl
-          tar -xzf /tmp/sb-dl/*.tar.gz -C /tmp/sb-dl
-          find /tmp/sb-dl -type f -name 'sing-box' -exec cp {} embed/sing-box-ebpf-arm64 \;
-          find meow-repo . -maxdepth 3 -type f -name '*onering-engine*' ! -path './embed/*' -exec cp {} embed/ \;
-          [ -f embed/onering-engine-arm64.gz ] && gzip -df embed/onering-engine-arm64.gz
-          chmod +x embed/sing-box-ebpf-arm64 embed/onering-engine-arm64
-          ls -lh embed/
-      - name: Build single-binary sing-box-ebpf-onering (linux/arm64)
-        run: |
-          rm -rf meow-repo go.mod go.sum
-          go mod init sing-box-ebpf-onering
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o sing-box-ebpf-onering-linux-arm64 .
-      - name: Publish to GitHub Releases
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v1.0.0-sb-ebpf-onering
-          name: Sing-box-eBPF-Onering (AArch64 Standalone)
-          files: sing-box-ebpf-onering-linux-arm64
-          make_latest: true
 
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y clang llvm libbpf-dev linux-libc-dev
+
+      - name: Clone reF1nd/sing-box and jhopan/singbox-onering
+        run: |
+          git clone --depth 1 https://github.com sb-src
+          git clone --depth 1 https://github.com or-kit
+
+      - name: Apply OneRing TLS patch onto reF1nd/sing-box
+        run: |
+          cp or-kit/onering.go sb-src/common/tls/onering.go
+          cd sb-src
+          git apply ../or-kit/onering.patch || {
+            python3 -c '
+          for fn in ["common/tls/std_client.go", "common/tls/utls_client.go"]:
+              s = open(fn).read()
+              if "ParseOneRing" not in s:
+                  s = s.replace("serverName = ", "if real, _ := ParseOneRing(serverName); real != \"\" { serverName = real }\n\tserverName = ", 1)
+                  open(fn, "w").write(s)
+          '
+          }
+
+      - name: Compile eBPF objects and ARM64 binary
+        run: |
+          cd sb-src
+          go generate ./transport/ebpf/... || true
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build \
+            -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_acme,with_dhcp,with_ebpf" \
+            -trimpath -ldflags="-s -w" \
+            -o ../sing-box-ebpf-onering-linux-arm64 ./cmd/sing-box
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sing-box-ebpf-onering-linux-arm64
+          path: sing-box-ebpf-onering-linux-arm64
