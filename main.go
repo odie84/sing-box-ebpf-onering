@@ -319,6 +319,7 @@ func buildStandaloneSingBoxJSON(raw []byte) ([]byte, []oneringOutbound) {
 				"tag":         tag,
 				"server":      "127.0.0.1",
 				"server_port": lp,
+				"version":     "5",
 			}
 		}
 	}
