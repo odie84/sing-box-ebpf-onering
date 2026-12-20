@@ -243,11 +243,13 @@ func rewriteOneRingConfig(raw []byte) ([]byte, []byte, bool) {
 
 			tag, _ := ob["tag"].(string)
 			newOuts = append(newOuts, map[string]interface{}{
-				"type":        "socks",
-				"tag":         tag,
-				"server":      "127.0.0.1",
-				"server_port": localPort,
-				"version":     "5",
+				"type":           "socks",
+				"tag":            tag,
+				"server":         "127.0.0.1",
+				"server_port":    localPort,
+				"version":        "5",
+				"bind_interface": "lo",
+				"routing_mark":   666,
 			})
 		} else {
 			newOuts = append(newOuts, ob)
