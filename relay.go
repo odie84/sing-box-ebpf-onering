@@ -60,11 +60,15 @@ func buildEngineJSON(nodes []oneringOutbound) []byte {
 				"host": n.hostHdr,
 			}
 		case "xhttp", "splithttp":
+			xMode := n.mode
+			if xMode == "" || xMode == "auto" {
+				xMode = "packet-up"
+			}
 			stream["network"] = "xhttp"
 			stream["xhttpSettings"] = map[string]interface{}{
 				"path": n.path,
 				"host": n.hostHdr,
-				"mode": n.mode,
+				"mode": xMode,
 			}
 		case "grpc":
 			stream["grpcSettings"] = map[string]interface{}{
