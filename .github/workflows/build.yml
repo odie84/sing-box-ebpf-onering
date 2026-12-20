@@ -19,8 +19,9 @@ jobs:
 
       - name: Clone reF1nd/sing-box and jhopan/singbox-onering
         run: |
-          git clone --depth 1 https://github.com sb-src
-          git clone --depth 1 https://github.com or-kit
+          GH="https://github.com"
+          git clone --depth 1 "${GH}/reF1nd/sing-box.git" sb-src
+          git clone --depth 1 "${GH}/jhopan/singbox-onering.git" or-kit
 
       - name: Apply OneRing TLS patch onto reF1nd/sing-box
         run: |
