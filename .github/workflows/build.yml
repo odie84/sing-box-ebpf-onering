@@ -1,4 +1,4 @@
-name: Build Native sing-box eBPF + OneRing (ARM64)
+name: Build sing-box eBPF + OneRing (ARM64)
 
 on:
   push:
@@ -17,13 +17,19 @@ jobs:
       - name: Install build dependencies
         run: sudo apt-get update && sudo apt-get install -y clang llvm libbpf-dev linux-libc-dev
 
-      - name: Clone reF1nd/sing-box and jhopan/singbox-onering
+      - name: Clone reF1nd/sing-box (eBPF) and jhopan/singbox-onering
         run: |
           GH="https://github.com"
-          git clone --depth 1 "${GH}/reF1nd/sing-box.git" sb-src
+          git clone "${GH}/reF1nd/sing-box.git" sb-src
+          cd sb-src
+          EBPF_REF=$(git log --all --grep="ebpf" -n 1 --format="%H")
+          if [ -n "$EBPF_REF" ]; then
+            git checkout "$EBPF_REF"
+          fi
+          cd ..
           git clone --depth 1 "${GH}/jhopan/singbox-onering.git" or-kit
 
-      - name: Apply OneRing TLS patch onto reF1nd/sing-box
+      - name: Apply OneRing TLS patch
         run: |
           cp or-kit/onering.go sb-src/common/tls/onering.go
           cd sb-src
@@ -37,13 +43,14 @@ jobs:
           '
           }
 
-      - name: Compile eBPF objects and ARM64 binary
+      - name: Compile ARM64 binary with version string
         run: |
           cd sb-src
+          SB_VER=$(git describe --tags --always 2>/dev/null || echo "1.14.9-ebpf-onering")
           go generate ./transport/ebpf/... || true
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build \
             -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_acme,with_dhcp,with_ebpf" \
-            -trimpath -ldflags="-s -w" \
+            -trimpath -ldflags="-s -w -X https://github.com{SB_VER}-ebpf-onering" \
             -o ../sing-box-ebpf-onering-linux-arm64 ./cmd/sing-box
 
       - name: Upload Artifact
