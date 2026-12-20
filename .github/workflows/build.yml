@@ -33,15 +33,19 @@ jobs:
         run: |
           cp or-kit/onering.go sb-src/common/tls/onering.go
           cd sb-src
-          git apply ../or-kit/onering.patch || {
-            python3 -c '
+          git apply ../or-kit/onering.patch || python3 - << 'EOF'
+          import re
           for fn in ["common/tls/std_client.go", "common/tls/utls_client.go"]:
               s = open(fn).read()
               if "ParseOneRing" not in s:
-                  s = s.replace("serverName = ", "if real, _ := ParseOneRing(serverName); real != \"\" { serverName = real }\n\tserverName = ", 1)
+                  s = re.sub(
+                      r'(\n\t+)(tlsConfig\.ServerName\s*=|ServerName:\s*serverName)',
+                      r'\1if real, _ := ParseOneRing(serverName); real != "" { serverName = real }\1\2',
+                      s,
+                      count=1
+                  )
                   open(fn, "w").write(s)
-          '
-          }
+          EOF
 
       - name: Compile ARM64 binary with version string
         run: |
