@@ -216,8 +216,8 @@ func buildStandaloneSingBoxJSON(raw []byte) ([]byte, []oneringOutbound) {
 	if inbs, ok := cfg["inbounds"].([]interface{}); ok {
 		for _, item := range inbs {
 			if m, ok := item.(map[string]interface{}); ok && strVal(m, "type") == "ebpf" {
-				if loc, ok := m["local"].(map[string]interface{}); ok {
-					loc["enabled"] = false
+				m["local"] = map[string]interface{}{
+					"enabled": false,
 				}
 			}
 		}
