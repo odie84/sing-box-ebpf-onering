@@ -132,8 +132,11 @@ func rewriteOneRingConfig(raw []byte) ([]byte, []byte, bool) {
 					if p, ok := tr["path"]; ok {
 						ws["path"] = p
 					}
-					if h, ok := tr["headers"]; ok {
+					if h, ok := tr["headers"].(map[string]interface{}); ok {
 						ws["headers"] = h
+						if host, ok := h["Host"]; ok {
+							ws["host"] = host
+						}
 					}
 					stream["wsSettings"] = ws
 				case "httpupgrade":
@@ -261,12 +264,33 @@ func rewriteOneRingConfig(raw []byte) ([]byte, []byte, bool) {
 		return raw, nil, false
 	}
 
+	xrayOutbounds = append(xrayOutbounds, map[string]interface{}{
+		"tag":            "direct",
+		"protocol":       "freedom",
+		"streamSettings": map[string]interface{}{"sockopt": map[string]interface{}{"mark": 666}},
+	})
+	xrayRules = append([]interface{}{
+		map[string]interface{}{
+			"type":        "field",
+			"inboundTag":  []string{"dns-module"},
+			"outboundTag": "direct",
+		},
+	}, xrayRules...)
+
 	xrayCfg := map[string]interface{}{
-		"log":       map[string]interface{}{"loglevel": "warning"},
+		"log": map[string]interface{}{"loglevel": "warning"},
+		"dns": map[string]interface{}{
+			"tag": "dns-module",
+			"servers": []interface{}{
+				"223.5.5.5",
+				"8.8.8.8",
+			},
+		},
 		"inbounds":  xrayInbounds,
 		"outbounds": xrayOutbounds,
 		"routing": map[string]interface{}{
-			"rules": xrayRules,
+			"domainStrategy": "AsIs",
+			"rules":          xrayRules,
 		},
 	}
 	orJSON, err := json.MarshalIndent(xrayCfg, "", "  ")
