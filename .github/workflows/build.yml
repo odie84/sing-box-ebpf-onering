@@ -50,11 +50,12 @@ jobs:
           EOF
           grep -rn "ParseOneRing" common/tls/
 
-      - name: Compile ARM64 binary with full tags & version
+      - name: Compile ARM64 binary with clean version
         run: |
           cd sb-src
           MOD="github.com"
-          SB_VER=$(git describe --tags --always 2>/dev/null || echo "1.14.10")
+          SB_VER=$(git describe --tags --abbrev=0 2>/dev/null | sed -E 's/-[0-9]+-g[0-9a-f]+//g' || echo "v1.14.10")
+          echo "SB_VER=${SB_VER}" >> $GITHUB_ENV
           echo "RELEASE_TAG=${SB_VER}-ebpf-onering" >> $GITHUB_ENV
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build \
             -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_acme,with_dhcp,with_ebpf,with_shadowsocksr,with_tor" \
@@ -65,6 +66,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: sing-box ${{ env.RELEASE_TAG }}
+          name: Sing-box-eBPF-Onering (AArch64 Standalone) ${{ env.SB_VER }}
           files: sing-box-ebpf-onering-linux-arm64
           make_latest: true
