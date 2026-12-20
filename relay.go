@@ -18,7 +18,11 @@ func buildEngineJSON(nodes []oneringOutbound) []byte {
 			"listen":   "127.0.0.1",
 			"port":     n.localPort,
 			"protocol": "socks",
-			"settings": map[string]interface{}{"udp": true},
+			"settings": map[string]interface{}{
+				"auth": "noauth",
+				"udp":  true,
+				"ip":   "127.0.0.1",
+			},
 		})
 
 		if n.network == "ws" && (strings.Contains(strings.ToLower(n.path), "hu") || strings.Contains(strings.ToLower(n.path), "httpupgrade")) {
