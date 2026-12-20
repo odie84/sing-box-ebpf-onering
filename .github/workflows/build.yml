@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -51,15 +54,17 @@ jobs:
         run: |
           cd sb-src
           MOD="github.com"
-          SB_VER=$(git describe --tags --always 2>/dev/null || echo "1.14.9")
+          SB_VER=$(git describe --tags --always 2>/dev/null || echo "1.14.10")
+          echo "RELEASE_TAG=${SB_VER}-ebpf-onering" >> $GITHUB_ENV
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build \
             -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_acme,with_dhcp,with_ebpf,with_shadowsocksr,with_tor" \
             -trimpath -ldflags="-s -w -X ${MOD}/sagernet/sing-box/constant.Version=${SB_VER}-ebpf-onering" \
             -o ../sing-box-ebpf-onering-linux-arm64 ./cmd/sing-box
 
-      - name: Upload Artifact
-        uses: actions/upload-artifact@v4
+      - name: Publish to GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
-          name: sing-box-ebpf-onering-linux-arm64
-          path: sing-box-ebpf-onering-linux-arm64
-
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: sing-box ${{ env.RELEASE_TAG }}
+          files: sing-box-ebpf-onering-linux-arm64
+          make_latest: true
