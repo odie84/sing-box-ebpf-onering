@@ -33,19 +33,28 @@ jobs:
         run: |
           cp or-kit/onering.go sb-src/common/tls/onering.go
           cd sb-src
-          git apply ../or-kit/onering.patch || python3 - << 'EOF'
-          import re
-          for fn in ["common/tls/std_client.go", "common/tls/utls_client.go"]:
+          python3 - << 'EOF'
+          import glob, re
+
+          patched = 0
+          for fn in glob.glob("common/tls/*.go"):
+              if fn.endswith("onering.go"):
+                  continue
               s = open(fn).read()
-              if "ParseOneRing" not in s:
-                  s = re.sub(
-                      r'(\n\t+)(tlsConfig\.ServerName\s*=|ServerName:\s*serverName)',
-                      r'\1if real, _ := ParseOneRing(serverName); real != "" { serverName = real }\1\2',
-                      s,
-                      count=1
+              if "options.ServerName" in s and "ParseOneRing" not in s:
+                  new_s = re.sub(
+                      r'(func New\w*Client\([^)]*\)\s*\([^)]*\)\s*\{)',
+                      r'\1\n\tif real, _ := ParseOneRing(options.ServerName); real != "" {\n\t\toptions.ServerName = real\n\t}',
+                      s
                   )
-                  open(fn, "w").write(s)
+                  if new_s != s:
+                      open(fn, "w").write(new_s)
+                      patched += 1
+                      print("Patched:", fn)
+
+          assert patched > 0, "Gagal menyisipkan ParseOneRing ke common/tls!"
           EOF
+          grep -rn "ParseOneRing" common/tls/
 
       - name: Compile ARM64 binary with full tags & version
         run: |
