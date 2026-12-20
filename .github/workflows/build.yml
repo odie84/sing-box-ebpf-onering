@@ -47,14 +47,14 @@ jobs:
                   open(fn, "w").write(s)
           EOF
 
-      - name: Compile ARM64 binary with version string
+      - name: Compile ARM64 binary with full tags & version
         run: |
           cd sb-src
-          SB_VER=$(git describe --tags --always 2>/dev/null || echo "1.14.9-ebpf-onering")
-          go generate ./transport/ebpf/... || true
+          MOD="github.com"
+          SB_VER=$(git describe --tags --always 2>/dev/null || echo "1.14.9")
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build \
-            -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_acme,with_dhcp,with_ebpf" \
-            -trimpath -ldflags="-s -w -X https://github.com{SB_VER}-ebpf-onering" \
+            -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_acme,with_dhcp,with_ebpf,with_ech,with_shadowsocksr,with_tor" \
+            -trimpath -ldflags="-s -w -X ${MOD}/sagernet/sing-box/constant.Version=${SB_VER}-ebpf-onering" \
             -o ../sing-box-ebpf-onering-linux-arm64 ./cmd/sing-box
 
       - name: Upload Artifact
@@ -62,3 +62,4 @@ jobs:
         with:
           name: sing-box-ebpf-onering-linux-arm64
           path: sing-box-ebpf-onering-linux-arm64
+
