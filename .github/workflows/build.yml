@@ -44,15 +44,45 @@ jobs:
           else
             LATEST_SB=$(git ls-remote --tags --sort="-v:refname" "${SB_REPO}" "refs/tags/v*" | grep -vE 'alpha|beta|rc' | head -n 1 | sed 's|.*refs/tags/||; s|\^{}||')
           fi
-          echo "Target SagerNet/sing-box latest stable: ${LATEST_SB}"
+          echo "Target SagerNet/sing-box: ${LATEST_SB}"
 
-          git clone --depth 1 "${OR_REPO}" src
-          cd src
+          git clone --depth 1 --branch "${LATEST_SB}" "${SB_REPO}" sing-box
+          git clone --depth 1 "${OR_REPO}" onering-kit
 
-          # Pastikan tag with_ebpf ikut aktif di skrip build.sh
-          sed -i 's/with_gvisor/with_gvisor,with_ebpf/g' build.sh
+          cp onering-kit/onering.go sing-box/common/tls/onering.go
+          cd sing-box
 
-          bash build.sh --ver "${LATEST_SB}" "${{ matrix.target }}"
+          if git apply --check ../onering-kit/onering.patch 2>/dev/null; then
+            echo "[+] Clean git apply succeeded!"
+            git apply ../onering-kit/onering.patch
+          else
+            echo "[!] Upstream v1.14+ drifted from static patch; applying smart hook..."
+            python3 - << 'PY'
+          import pathlib
+
+          std = pathlib.Path("common/tls/std_client.go")
+          if std.exists():
+              s = std.read_text()
+              if "ParseOneRing" not in s and "c.config.ServerName" in s:
+                  s = s.replace(
+                      "tlsConn := tls.Client(conn, c.config)",
+                      "orSpec := ParseOneRing(c.config.ServerName)\n\tcfgUse := c.config\n\tif orSpec.Active {\n\t\tcfgUse = c.config.Clone()\n\t\tcfgUse.ServerName = orSpec.Real\n\t\tif orSpec.Mode == \"front\" {\n\t\t\tcfgUse.ServerName = orSpec.Bug\n\t\t\tcfgUse.InsecureSkipVerify = true\n\t\t}\n\t\tconn = wrapOneRingConn(conn, orSpec)\n\t}\n\ttlsConn := tls.Client(conn, cfgUse)",
+                      1
+                  )
+                  std.write_text(s)
+
+          utls = pathlib.Path("common/tls/utls_client.go")
+          if utls.exists():
+              u = utls.read_text()
+              if "ParseOneRing" not in u and "c.config.ServerName" in u:
+                  u = u.replace(
+                      "tlsConn := utls.UClient(conn, c.config",
+                      "orSpec := ParseOneRing(c.config.ServerName)\n\tcfgUse := c.config\n\tif orSpec.Active {\n\t\tcfgUse = c.config.Clone()\n\t\tcfgUse.ServerName = orSpec.Real\n\t\tif orSpec.Mode == \"front\" {\n\t\t\tcfgUse.ServerName = orSpec.Bug\n\t\t\tcfgUse.InsecureSkipVerify = true\n\t\t}\n\t\tconn = wrapOneRingConn(conn, orSpec)\n\t}\n\ttlsConn := utls.UClient(conn, cfgUse",
+                      1
+                  )
+                  utls.write_text(u)
+          PY
+          fi
       
       - name: Generate eBPF Bytecode & Compile Binary
         run: |
