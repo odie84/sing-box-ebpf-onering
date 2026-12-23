@@ -14,13 +14,18 @@ xhttp_dir.mkdir(parents=True, exist_ok=True)
 tmpl = pathlib.Path("scripts/xhttp_client.go.tmpl").read_text()
 proper_imports = (
     'import (\n'
+    '\t"bytes"\n'
     '\t"context"\n'
+    '\t"crypto/rand"\n'
     '\tstdlibtls "crypto/tls"\n'
+    '\t"encoding/hex"\n'
+    '\t"fmt"\n'
     '\t"io"\n'
     '\t"net"\n'
     '\t"net/http"\n'
     '\t"strings"\n'
     '\t"sync"\n'
+    '\t"sync/atomic"\n'
     '\t"time"\n\n'
     f'\t"{GH_SB}/adapter"\n'
     f'\t"{GH_SB}/common/tls"\n'
@@ -32,6 +37,7 @@ proper_imports = (
     '\t"golang.org/x/net/http2"\n'
     ')'
 )
+
 client_code = re.sub(r'import\s*\([\s\S]*?\)', proper_imports, tmpl, count=1)
 (xhttp_dir / "client.go").write_text(client_code)
 
