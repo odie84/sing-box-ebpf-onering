@@ -12,6 +12,17 @@ xhttp_dir.mkdir(parents=True, exist_ok=True)
 
 client_go = f'''package v2rayxhttp
 
+func (x *xhttpConn) LocalAddr() net.Addr              {{ return &net.TCPAddr{{}} }}
+func (x *xhttpConn) RemoteAddr() net.Addr             {{ return &net.TCPAddr{{}} }}
+func (x *xhttpConn) SetDeadline(_ time.Time) error      {{ return nil }}
+func (x *xhttpConn) SetReadDeadline(_ time.Time) error  {{ return nil }}
+func (x *xhttpConn) SetWriteDeadline(_ time.Time) error {{ return nil }}
+func (x *xhttpConn) ReadBuffer(buffer *buf.Buffer) error {{
+\t_, err := buffer.ReadOnceFrom(x)
+\treturn err
+}}
+
+
 import (
 \t"context"
 \tstdlibtls "crypto/tls"
