@@ -46,19 +46,9 @@ if c_v2.exists():
 # Register V2RayXHTTPOptions in option/v2ray_transport.go
 o_v2 = sb / "option" / "v2ray_transport.go"
 t = o_v2.read_text()
-if "V2RayXHTTPOptions" not in t:
-    t, n1 = re.subn(r'(HTTPUpgradeOptions\s+V2RayHTTPUpgradeOptions[^\n]*)', r'\1\n\tXHTTPOptions V2RayXHTTPOptions `json:"-"`', t, count=1)
-    assert n1 == 1, "Failed to inject XHTTPOptions field"
-    t += '''
-type V2RayXHTTPOptions struct {
-\tHost    string               `json:"host,omitempty"`
-\tPath    string               `json:"path,omitempty"`
-\tMode    string               `json:"mode,omitempty"`
-\tHeaders badoption.HTTPHeader `json:"headers,omitempty"`
-\tExtra   any                  `json:"extra,omitempty"`
-}
-'''
-    o_v2.write_text(t)
+print("=== EXACT option/v2ray_transport.go ===")
+print(t)
+raise RuntimeError("Inspect option/v2ray_transport.go")
 
 # Register in transport/v2ray/transport.go
 tr_v2 = sb / "transport" / "v2ray" / "transport.go"
