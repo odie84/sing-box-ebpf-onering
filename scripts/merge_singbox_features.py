@@ -48,11 +48,12 @@ o_v2 = sb / "option" / "v2ray_transport.go"
 t = o_v2.read_text()
 if "V2RayXHTTPOptions" not in t:
     t, n1 = re.subn(r'(HTTPUpgradeOptions\s+V2RayHTTPUpgradeOptions[^\n]*)', r'\1\n\tXHTTPOptions V2RayXHTTPOptions `json:"-"`', t, count=1)
-    t, n2 = re.subn(r'(case\s+C\.V2RayTransportTypeHTTPUpgrade\s*:\s*\n\s*o\.Value\s*=\s*&o\.HTTPUpgradeOptions)', r'\1\n\tcase C.V2RayTransportTypeXHTTP:\n\t\to.Value = &o.XHTTPOptions', t, count=1)
-    if n1 != 1 or n2 != 1:
-        print("=== DEBUG option/v2ray_transport.go ===")
-        print(t)
-        raise RuntimeError(f"Failed to patch option/v2ray_transport.go (n1={n1}, n2={n2})")
+    t, n2 = re.subn(
+        r'(\tcase C\.V2RayTransportTypeHTTPUpgrade:\n(?:\t\t[^\n]+\n)+)',
+        lambda m: m.group(1) + m.group(1).replace("V2RayTransportTypeHTTPUpgrade", "V2RayTransportTypeXHTTP").replace("HTTPUpgradeOptions", "XHTTPOptions"),
+        t
+    )
+    assert n1 == 1 and n2 >= 1, f"Failed to patch option/v2ray_transport.go (n1={n1}, n2={n2})"
     t += '\ntype V2RayXHTTPOptions struct {\n\tHost    string               `json:"host,omitempty"`\n\tPath    string               `json:"path,omitempty"`\n\tMode    string               `json:"mode,omitempty"`\n\tHeaders badoption.HTTPHeader `json:"headers,omitempty"`\n}\n'
     o_v2.write_text(t)
 
