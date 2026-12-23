@@ -87,12 +87,13 @@ jobs:
       - name: Generate eBPF Bytecode & Compile Binary
         run: |
           mkdir -p release
-          cd src
+          cd sing-box
           go generate ./experimental/ebpf/... 2>/dev/null || go generate ./inbound/... 2>/dev/null || true
           CGO_ENABLED=0 GOOS=linux GOARCH=${{ matrix.goarch }} go build \
             -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_ech,with_ebpf" \
             -trimpath -ldflags "-s -w -buildid=" \
             -o ../release/sing-box-xhttp-ebpf-onering-linux-${{ matrix.arch }} ./cmd/sing-box
+          chmod +x ../release/sing-box-xhttp-ebpf-onering-linux-${{ matrix.arch }}
 
       - name: Upload Binary to GitHub Release
         uses: softprops/action-gh-release@v2
