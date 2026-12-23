@@ -53,11 +53,13 @@ jobs:
           mkdir -p release
           cd sb-upstream
           go mod tidy
-          go generate ./...
+          for d in protocol/ebpf inbound/ebpf experimental/ebpf; do
+            [ -d "$d" ] && go generate "./$d/..." || true
+          done
           CGO_ENABLED=0 GOOS=linux GOARCH=${{ matrix.goarch }} go build \
             -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_ebpf" \
             -trimpath -ldflags "-s -w -buildid=" \
-            -o ../release/sing-box-xhttp-ebpf-onering-linux-${{ matrix.arch }} ./cmd/sing-box
+            -o ../release/sing-box-ebpf-onering-linux-${{ matrix.arch }} ./cmd/sing-box
 
       - name: Upload Binary to GitHub Release
         uses: softprops/action-gh-release@v2
