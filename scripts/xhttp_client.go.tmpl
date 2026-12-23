@@ -63,7 +63,7 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 	}
 	mode := strings.ToLower(strings.TrimSpace(options.Mode))
 	if mode == "" || mode == "auto" {
-		mode = "stream-up"
+		mode = "stream-one"
 	}
 	var rt http.RoundTripper
 	if tlsConfig != nil {
@@ -90,6 +90,17 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 	}, nil
 }
 
+func applyXhttpHeaders(req *http.Request, host string, extra http.Header) {
+	req.Host = host
+	for k, v := range extra {
+		req.Header[k] = append([]string(nil), v...)
+	}
+	if req.Header.Get("User-Agent") == "" {
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+	}
+	req.Header.Set("X-Padding", strings.Repeat("X", 128))
+}
+
 func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 	scheme := "http"
 	if c.tlsConfig != nil {
@@ -104,10 +115,7 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 			_ = pw.Close()
 			return nil, err
 		}
-		req.Host = c.host
-		for k, v := range c.headers {
-			req.Header[k] = append([]string(nil), v...)
-		}
+		applyXhttpHeaders(req, c.host, c.headers)
 		respCh := make(chan *http.Response, 1)
 		errCh := make(chan error, 1)
 		go func() {
@@ -124,15 +132,11 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 	sid := newSessionID()
 	sessURL := fmt.Sprintf("%s://%s%s/%s", scheme, c.host, basePath, sid)
 
-	// 1. Buka downlink stream: GET <path>/<sid>
 	getReq, err := http.NewRequestWithContext(c.ctx, http.MethodGet, sessURL, nil)
 	if err != nil {
 		return nil, err
 	}
-	getReq.Host = c.host
-	for k, v := range c.headers {
-		getReq.Header[k] = append([]string(nil), v...)
-	}
+	applyXhttpHeaders(getReq, c.host, c.headers)
 	getResp, err := c.client.Do(getReq)
 	if err != nil {
 		return nil, err
@@ -142,7 +146,6 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 		return nil, fmt.Errorf("xhttp downlink HTTP %d", getResp.StatusCode)
 	}
 
-	// 2. Buka uplink stream: POST <path>/<sid> (stream-up)
 	pr, pw := io.Pipe()
 	postReq, err := http.NewRequestWithContext(c.ctx, http.MethodPost, sessURL, pr)
 	if err != nil {
@@ -151,10 +154,7 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 		_ = pw.Close()
 		return nil, err
 	}
-	postReq.Host = c.host
-	for k, v := range c.headers {
-		postReq.Header[k] = append([]string(nil), v...)
-	}
+	applyXhttpHeaders(postReq, c.host, c.headers)
 	go func() {
 		resp, doErr := c.client.Do(postReq)
 		if doErr == nil && resp != nil {
@@ -162,10 +162,7 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 		}
 	}()
 
-	return &xhttpDualConn{
-		reader: getResp.Body,
-		writer: pw,
-	}, nil
+	return &xhttpDualConn{reader: getResp.Body, writer: pw}, nil
 }
 
 func (c *Client) Close() error { c.client.CloseIdleConnections(); return nil }
