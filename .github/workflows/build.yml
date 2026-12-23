@@ -32,7 +32,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang llvm libbpf-dev linux-libc-dev make git python3
-          go install github.com
+          ORG="cilium"
+          PKG="ebpf/cmd/bpf2go@latest"
+          go install "github.com{ORG}/${PKG}"
 
       - name: Clone Upstream, eBPF Fork & OneRing Kit
         run: |
