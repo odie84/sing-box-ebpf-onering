@@ -158,15 +158,18 @@ ebpf_imports = (
 )
 (ebpf_dir / "inbound.go").write_text(re.sub(r'import\s*\([\s\S]*?\)', ebpf_imports, ebpf_tmpl, count=1))
 
-inc_in = sb / "include" / "inbound.go"
-ii = inc_in.read_text()
-if "protocol/ebpf" not in ii:
-    ii, n1 = re.subn(r'("[^"]+/protocol/tun")', r'\1\n\t"' + GH_SB + '/protocol/ebpf"', ii, count=1)
-    ii, n2 = re.subn(r'(tun\.RegisterInbound\(registry\))', r'\1\n\tebpf.RegisterInbound(registry)', ii, count=1)
-    if n1 != 1 or n2 != 1:
-        print("=== EXACT include/inbound.go ===")
-        print(ii)
-        raise RuntimeError(f"Failed to patch include/inbound.go (n1={n1}, n2={n2})")
-    inc_in.write_text(ii)
+inc_dir = sb / "include"
+patched_inc = False
+for f in sorted(inc_dir.glob("*.go")):
+    ii = f.read_text()
+    if "protocol/tun" in ii and "tun.RegisterInbound" in ii:
+        if "protocol/ebpf" not in ii:
+            ii = ii.replace(f'"{GH_SB}/protocol/tun"', f'"{GH_SB}/protocol/tun"\n\t"{GH_SB}/protocol/ebpf"')
+            ii = ii.replace('tun.RegisterInbound(registry)', 'tun.RegisterInbound(registry)\n\tebpf.RegisterInbound(registry)')
+            f.write_text(ii)
+        patched_inc = True
+        print(f"Registered ebpf inbound in {f}")
+        break
+assert patched_inc, f"Could not find tun.RegisterInbound in {[p.name for p in inc_dir.glob('*.go')]}"
 
 print("Successfully merged XHTTP + eBPF + OneRing v2 into sb-upstream!")
