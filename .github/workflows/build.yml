@@ -26,74 +26,35 @@ jobs:
       - name: Setup Go Latest
         uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version: "1.26"
 
-      - name: Install eBPF & C Build Tools
+      - name: Install eBPF Toolchain (clang, llvm, libbpf, bpf2go)
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang llvm libbpf-dev linux-libc-dev make git
+          sudo apt-get install -y clang llvm libbpf-dev linux-libc-dev make git python3
+          go install github.com
 
-      - name: Clone Latest Sing-box & Apply OneRing Patch
+      - name: Clone Upstream, eBPF Fork & OneRing Kit
         run: |
           BASE="https://github.com"
-          SB_REPO="${BASE}/SagerNet/sing-box.git"
-          OR_REPO="${BASE}/jhopan/singbox-onering.git"
+          git clone --depth 1 --branch v1.14.11 "${BASE}/SagerNet/sing-box.git" sb-upstream
+          git clone --depth 1 "${BASE}/${{ github.event.inputs.ebpf_repo }}.git" sb-ebpf || true
+          git clone --depth 1 "${BASE}/jhopan/singbox-onering.git" onering-kit
 
-          if [ -n "${{ github.event.inputs.ver }}" ]; then
-            LATEST_SB="${{ github.event.inputs.ver }}"
-          else
-            LATEST_SB=$(git ls-remote --tags --sort="-v:refname" "${SB_REPO}" "refs/tags/v*" | grep -vE 'alpha|beta|rc' | head -n 1 | sed 's|.*refs/tags/||; s|\^{}||')
-          fi
-          echo "Target SagerNet/sing-box: ${LATEST_SB}"
-
-          git clone --depth 1 --branch "${LATEST_SB}" "${SB_REPO}" sing-box
-          git clone --depth 1 "${OR_REPO}" onering-kit
-
-          cp onering-kit/onering.go sing-box/common/tls/onering.go
-          cd sing-box
-
-          if git apply --check ../onering-kit/onering.patch 2>/dev/null; then
-            echo "[+] Clean git apply succeeded!"
-            git apply ../onering-kit/onering.patch
-          else
-            echo "[!] Upstream v1.14+ drifted from static patch; applying smart hook..."
-            python3 - << 'PY'
-          import pathlib
-
-          std = pathlib.Path("common/tls/std_client.go")
-          if std.exists():
-              s = std.read_text()
-              if "ParseOneRing" not in s and "c.config.ServerName" in s:
-                  s = s.replace(
-                      "tlsConn := tls.Client(conn, c.config)",
-                      "orSpec := ParseOneRing(c.config.ServerName)\n\tcfgUse := c.config\n\tif orSpec.Active {\n\t\tcfgUse = c.config.Clone()\n\t\tcfgUse.ServerName = orSpec.Real\n\t\tif orSpec.Mode == \"front\" {\n\t\t\tcfgUse.ServerName = orSpec.Bug\n\t\t\tcfgUse.InsecureSkipVerify = true\n\t\t}\n\t\tconn = wrapOneRingConn(conn, orSpec)\n\t}\n\ttlsConn := tls.Client(conn, cfgUse)",
-                      1
-                  )
-                  std.write_text(s)
-
-          utls = pathlib.Path("common/tls/utls_client.go")
-          if utls.exists():
-              u = utls.read_text()
-              if "ParseOneRing" not in u and "c.config.ServerName" in u:
-                  u = u.replace(
-                      "tlsConn := utls.UClient(conn, c.config",
-                      "orSpec := ParseOneRing(c.config.ServerName)\n\tcfgUse := c.config\n\tif orSpec.Active {\n\t\tcfgUse = c.config.Clone()\n\t\tcfgUse.ServerName = orSpec.Real\n\t\tif orSpec.Mode == \"front\" {\n\t\t\tcfgUse.ServerName = orSpec.Bug\n\t\t\tcfgUse.InsecureSkipVerify = true\n\t\t}\n\t\tconn = wrapOneRingConn(conn, orSpec)\n\t}\n\ttlsConn := utls.UClient(conn, cfgUse",
-                      1
-                  )
-                  utls.write_text(u)
-          PY
-          fi
+      - name: Inspect & Merge eBPF + XHTTP + OneRing
+        run: |
+          python3 scripts/merge_singbox_features.py
       
-      - name: Generate eBPF Bytecode & Compile Binary
+      - name: Generate BPF Objects & Build Binary
         run: |
           mkdir -p release
-          cd sing-box
-          go generate ./experimental/ebpf/... 2>/dev/null || go generate ./inbound/... 2>/dev/null || true
+          cd sb-upstream
+          go mod tidy
+          go generate ./...
           CGO_ENABLED=0 GOOS=linux GOARCH=${{ matrix.goarch }} go build \
             -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_ebpf" \
             -trimpath -ldflags "-s -w -buildid=" \
             -o ../release/sing-box-xhttp-ebpf-onering-linux-${{ matrix.arch }} ./cmd/sing-box
-          chmod +x ../release/sing-box-xhttp-ebpf-onering-linux-${{ matrix.arch }}
 
       - name: Upload Binary to GitHub Release
         uses: softprops/action-gh-release@v2
