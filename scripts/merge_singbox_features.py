@@ -16,6 +16,7 @@ proper_imports = (
     'import (\n'
     '\t"context"\n'
     '\t"crypto/rand"\n'
+    '\t"crypto/tls"\n'
     '\t"encoding/hex"\n'
     '\t"fmt"\n'
     '\t"io"\n'
