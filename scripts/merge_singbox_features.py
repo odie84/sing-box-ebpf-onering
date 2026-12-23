@@ -17,7 +17,6 @@ proper_imports = (
     '\t"bytes"\n'
     '\t"context"\n'
     '\t"crypto/rand"\n'
-    '\tstdlibtls "crypto/tls"\n'
     '\t"encoding/hex"\n'
     '\t"fmt"\n'
     '\t"io"\n'
