@@ -88,6 +88,11 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 }
 
 func applyXhttpHeaders(req *http.Request, host string, extra http.Header) {
+	pad := strings.Repeat("X", 128)
+	q := req.URL.Query()
+	q.Set("x_padding", pad)
+	req.URL.RawQuery = q.Encode()
+
 	req.Host = host
 	for k, v := range extra {
 		req.Header[k] = append([]string(nil), v...)
@@ -95,7 +100,7 @@ func applyXhttpHeaders(req *http.Request, host string, extra http.Header) {
 	if req.Header.Get("User-Agent") == "" {
 		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 	}
-	req.Header.Set("X-Padding", strings.Repeat("X", 128))
+	req.Header.Set("Referer", req.URL.String())
 }
 
 func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
