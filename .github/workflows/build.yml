@@ -55,13 +55,17 @@ jobs:
         run: |
           mkdir -p release
           cd sb-upstream
+          SB_VER="${{ github.event.inputs.ver }}"
+          SB_VER="${SB_VER:-v1.14.11}"
+          VER_CLEAN="${SB_VER#v}-ebpf-onering"
+          PKG_CONST="github.com"
           go mod tidy
           for d in protocol/ebpf inbound/ebpf experimental/ebpf; do
             [ -d "$d" ] && go generate "./$d/..." || true
           done
           CGO_ENABLED=0 GOOS=linux GOARCH=${{ matrix.goarch }} go build \
             -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_ebpf" \
-            -trimpath -ldflags "-s -w -buildid=" \
+            -trimpath -ldflags "-s -w -buildid= -X ${PKG_CONST}.Version=${VER_CLEAN}" \
             -o ../release/sing-box-ebpf-onering-linux-${{ matrix.arch }} ./cmd/sing-box
 
       - name: Upload Binary to GitHub Release
