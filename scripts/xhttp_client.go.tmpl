@@ -93,12 +93,9 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 		scheme = "https"
 	}
 	basePath := strings.TrimRight(c.path, "/")
-	if basePath == "" {
-		basePath = ""
-	}
 	if c.mode == "stream-one" {
 		pr, pw := io.Pipe()
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, scheme+"://"+c.host+c.path, pr)
+		req, err := http.NewRequestWithContext(c.ctx, http.MethodPost, scheme+"://"+c.host+c.path, pr)
 		if err != nil {
 			_ = pr.Close()
 			_ = pw.Close()
@@ -108,7 +105,6 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 		for k, v := range c.headers {
 			req.Header[k] = append([]string(nil), v...)
 		}
-		req.Header.Set("Content-Type", "application/octet-stream")
 		respCh := make(chan *http.Response, 1)
 		errCh := make(chan error, 1)
 		go func() {
@@ -123,36 +119,57 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 	}
 
 	sid := newSessionID()
-	downURL := fmt.Sprintf("%s://%s%s/%s", scheme, c.host, basePath, sid)
-	req, err := http.NewRequestWithContext(c.ctx, http.MethodGet, downURL, nil)
+	sessURL := fmt.Sprintf("%s://%s%s/%s", scheme, c.host, basePath, sid)
+
+	// 1. Buka downlink stream: GET <path>/<sid>
+	getReq, err := http.NewRequestWithContext(c.ctx, http.MethodGet, sessURL, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Host = c.host
+	getReq.Host = c.host
 	for k, v := range c.headers {
-		req.Header[k] = append([]string(nil), v...)
+		getReq.Header[k] = append([]string(nil), v...)
 	}
-	resp, err := c.client.Do(req)
+	getResp, err := c.client.Do(getReq)
 	if err != nil {
 		return nil, err
 	}
-	return &xhttpPacketConn{
-		c:      c,
-		scheme: scheme,
-		upBase: fmt.Sprintf("%s://%s%s/%s", scheme, c.host, basePath, sid),
-		reader: resp.Body,
+	if getResp.StatusCode >= 400 {
+		_ = getResp.Body.Close()
+		return nil, fmt.Errorf("xhttp downlink HTTP %d", getResp.StatusCode)
+	}
+
+	// 2. Buka uplink stream: POST <path>/<sid> (stream-up)
+	pr, pw := io.Pipe()
+	postReq, err := http.NewRequestWithContext(c.ctx, http.MethodPost, sessURL, pr)
+	if err != nil {
+		_ = getResp.Body.Close()
+		_ = pr.Close()
+		_ = pw.Close()
+		return nil, err
+	}
+	postReq.Host = c.host
+	for k, v := range c.headers {
+		postReq.Header[k] = append([]string(nil), v...)
+	}
+	go func() {
+		resp, doErr := c.client.Do(postReq)
+		if doErr == nil && resp != nil {
+			_ = resp.Body.Close()
+		}
+	}()
+
+	return &xhttpDualConn{
+		reader: getResp.Body,
+		writer: pw,
 	}, nil
 }
 
 func (c *Client) Close() error { c.client.CloseIdleConnections(); return nil }
 
-type xhttpPacketConn struct {
-	c      *Client
-	scheme string
-	upBase string
+type xhttpDualConn struct {
 	reader io.ReadCloser
-	seq    atomic.Uint64
-	mu     sync.Mutex
+	writer *io.PipeWriter
 }
 
 func (x *xhttpPacketConn) Read(p []byte) (int, error) { return x.reader.Read(p) }
