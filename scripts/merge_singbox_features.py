@@ -14,7 +14,6 @@ xhttp_dir.mkdir(parents=True, exist_ok=True)
 tmpl = pathlib.Path("scripts/xhttp_client.go.tmpl").read_text()
 proper_imports = (
     'import (\n'
-    '\t"bytes"\n'
     '\t"context"\n'
     '\t"crypto/rand"\n'
     '\t"encoding/hex"\n'
@@ -24,7 +23,6 @@ proper_imports = (
     '\t"net/http"\n'
     '\t"strings"\n'
     '\t"sync"\n'
-    '\t"sync/atomic"\n'
     '\t"time"\n\n'
     f'\t"{GH_SB}/adapter"\n'
     f'\t"{GH_SB}/common/tls"\n'
