@@ -40,13 +40,12 @@ jobs:
       - name: Clone Upstream, eBPF Fork & OneRing Kit
         run: |
           BASE="https://github.com"
-          git clone --depth 1 --branch v1.14.11 "${BASE}/SagerNet/sing-box.git" sb-upstream
+          git clone --depth 1 --branch "${{ github.event.inputs.ver }}" "${BASE}/SagerNet/sing-box.git" sb-upstream
           git clone --depth 1 "${BASE}/${{ github.event.inputs.ebpf_repo }}.git" sb-ebpf || true
           git clone --depth 1 "${BASE}/jhopan/singbox-onering.git" onering-kit
 
-      - name: Inspect & Merge eBPF + XHTTP + OneRing
-        run: |
-          python3 scripts/merge_singbox_features.py
+      - name: Merge XHTTP + eBPF + OneRing
+        run: python3 scripts/merge_singbox_features.py
       
       - name: Generate BPF Objects & Build Binary
         run: |
