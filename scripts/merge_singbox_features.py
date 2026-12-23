@@ -98,34 +98,35 @@ if (or_repo / "onering.go").exists():
                     '\t}\n\t' + call_pat.replace("c.config", "cfgUse")
                 )
                 fpath.write_text(txt.replace(call_pat, hook, 1))
+
 # 2. Inject EBPF Inbound (option/ebpf.go + protocol/ebpf/inbound.go + include/inbound.go)
 ebpf_opt = sb / "option" / "ebpf.go"
-ebpf_opt.write_text('''package option
+ebpf_opt.write_text(f'''package option
 
-import "github.com"
+import "{GH_SG}/common/json/badoption"
 
-type EBPFInboundOptions struct {
+type EBPFInboundOptions struct {{
 \tNetwork badoption.Listable[string] `json:"network,omitempty"`
 \tLocal   EBPFLocalOptions           `json:"local,omitempty"`
 \tShared  EBPFSharedOptions          `json:"shared,omitempty"`
-}
+}}
 
-type EBPFLocalOptions struct {
+type EBPFLocalOptions struct {{
 \tEnabled              bool   `json:"enabled,omitempty"`
 \tDataPlane            string `json:"data_plane,omitempty"`
 \tDNSMode              string `json:"dns_mode,omitempty"`
 \tIPv6                 bool   `json:"ipv6,omitempty"`
 \tBypassPrivateAddress bool   `json:"bypass_private_address,omitempty"`
-}
+}}
 
-type EBPFSharedOptions struct {
+type EBPFSharedOptions struct {{
 \tEnabled              bool                       `json:"enabled,omitempty"`
 \tDataPlane            string                     `json:"data_plane,omitempty"`
 \tDNSMode              string                     `json:"dns_mode,omitempty"`
 \tInterface            badoption.Listable[string] `json:"interface,omitempty"`
 \tIPv6                 bool                       `json:"ipv6,omitempty"`
 \tBypassPrivateAddress bool                       `json:"bypass_private_address,omitempty"`
-}
+}}
 ''')
 
 c_proxy = sb / "constant" / "proxy.go"
