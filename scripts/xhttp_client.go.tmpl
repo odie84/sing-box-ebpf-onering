@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/tls"
+	stdlibtls "crypto/tls"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -12,10 +12,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
-
-	"github.com"
 )
 
 var _ adapter.V2RayClientTransport = (*Client)(nil)
@@ -63,7 +60,7 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 	}
 	mode := strings.ToLower(strings.TrimSpace(options.Mode))
 	if mode == "" || mode == "auto" {
-		mode = "stream-one"
+		mode = "packet-up"
 	}
 	var rt http.RoundTripper
 	if tlsConfig != nil {
@@ -131,7 +128,6 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 
 	sid := newSessionID()
 	sessURL := fmt.Sprintf("%s://%s%s/%s", scheme, c.host, basePath, sid)
-
 	getReq, err := http.NewRequestWithContext(c.ctx, http.MethodGet, sessURL, nil)
 	if err != nil {
 		return nil, err
@@ -145,43 +141,49 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 		_ = getResp.Body.Close()
 		return nil, fmt.Errorf("xhttp downlink HTTP %d", getResp.StatusCode)
 	}
-
-	pr, pw := io.Pipe()
-	postReq, err := http.NewRequestWithContext(c.ctx, http.MethodPost, sessURL, pr)
-	if err != nil {
-		_ = getResp.Body.Close()
-		_ = pr.Close()
-		_ = pw.Close()
-		return nil, err
-	}
-	applyXhttpHeaders(postReq, c.host, c.headers)
-	go func() {
-		resp, doErr := c.client.Do(postReq)
-		if doErr == nil && resp != nil {
-			_ = resp.Body.Close()
-		}
-	}()
-
-	return &xhttpDualConn{reader: getResp.Body, writer: pw}, nil
+	return &xhttpPacketConn{c: c, upBase: sessURL, reader: getResp.Body}, nil
 }
 
 func (c *Client) Close() error { c.client.CloseIdleConnections(); return nil }
 
-type xhttpDualConn struct {
+type xhttpPacketConn struct {
+	c      *Client
+	upBase string
 	reader io.ReadCloser
-	writer *io.PipeWriter
+	seq    uint64
+	mu     sync.Mutex
 }
 
-func (x *xhttpDualConn) Read(p []byte) (int, error)         { return x.reader.Read(p) }
-func (x *xhttpDualConn) Write(p []byte) (int, error)        { return x.writer.Write(p) }
-func (x *xhttpDualConn) Close() error                       { _ = x.writer.Close(); return x.reader.Close() }
-func (x *xhttpDualConn) LocalAddr() net.Addr                  { return &net.TCPAddr{} }
-func (x *xhttpDualConn) RemoteAddr() net.Addr                 { return &net.TCPAddr{} }
-func (x *xhttpDualConn) SetDeadline(_ time.Time) error        { return nil }
-func (x *xhttpDualConn) SetReadDeadline(_ time.Time) error    { return nil }
-func (x *xhttpDualConn) SetWriteDeadline(_ time.Time) error   { return nil }
-func (x *xhttpDualConn) ReadBuffer(buffer *buf.Buffer) error  { _, err := buffer.ReadOnceFrom(x); return err }
-func (x *xhttpDualConn) WriteBuffer(buffer *buf.Buffer) error { defer buffer.Release(); return common.Error(x.Write(buffer.Bytes())) }
+func (x *xhttpPacketConn) Read(p []byte) (int, error) { return x.reader.Read(p) }
+func (x *xhttpPacketConn) Write(p []byte) (int, error) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	upURL := fmt.Sprintf("%s/%d", x.upBase, x.seq)
+	x.seq++
+	req, err := http.NewRequestWithContext(x.c.ctx, http.MethodPost, upURL, bytes.NewReader(p))
+	if err != nil {
+		return 0, err
+	}
+	applyXhttpHeaders(req, x.c.host, x.c.headers)
+	req.Header.Set("Content-Type", "application/octet-stream")
+	resp, err := x.c.client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return 0, fmt.Errorf("xhttp uplink HTTP %d", resp.StatusCode)
+	}
+	return len(p), nil
+}
+func (x *xhttpPacketConn) Close() error                          { return x.reader.Close() }
+func (x *xhttpPacketConn) LocalAddr() net.Addr                   { return &net.TCPAddr{} }
+func (x *xhttpPacketConn) RemoteAddr() net.Addr                  { return &net.TCPAddr{} }
+func (x *xhttpPacketConn) SetDeadline(_ time.Time) error         { return nil }
+func (x *xhttpPacketConn) SetReadDeadline(_ time.Time) error     { return nil }
+func (x *xhttpPacketConn) SetWriteDeadline(_ time.Time) error    { return nil }
+func (x *xhttpPacketConn) ReadBuffer(buffer *buf.Buffer) error   { _, err := buffer.ReadOnceFrom(x); return err }
+func (x *xhttpPacketConn) WriteBuffer(buffer *buf.Buffer) error  { defer buffer.Release(); return common.Error(x.Write(buffer.Bytes())) }
 
 type xhttpStreamConn struct {
 	writer  *io.PipeWriter
