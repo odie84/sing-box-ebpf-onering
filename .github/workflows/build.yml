@@ -35,19 +35,24 @@ jobs:
 
       - name: Clone Latest Sing-box & Apply OneRing Patch
         run: |
-          REPO_URL="https://github.com"
-          if [ -n "${{ github.event.inputs.ref }}" ]; then
-            TARGET_REF="${{ github.event.inputs.ref }}"
+          BASE="https://github.com"
+          SB_REPO="${BASE}/SagerNet/sing-box.git"
+          OR_REPO="${BASE}/jhopan/singbox-onering.git"
+
+          if [ -n "${{ github.event.inputs.ver }}" ]; then
+            LATEST_SB="${{ github.event.inputs.ver }}"
           else
-            TARGET_REF=$(git ls-remote --tags --sort="-v:refname" "${REPO_URL}" "refs/tags/v*" | head -n 1 | sed 's|.*refs/tags/||; s|\^{}||')
+            LATEST_SB=$(git ls-remote --tags --sort="-v:refname" "${SB_REPO}" "refs/tags/v*" | grep -vE 'alpha|beta|rc' | head -n 1 | sed 's|.*refs/tags/||; s|\^{}||')
           fi
-          echo "Building Sing-box version: ${TARGET_REF:-default}"
-          if [ -n "${TARGET_REF}" ]; then
-            git clone --depth 1 --branch "${TARGET_REF}" "${REPO_URL}" src
-          else
-            git clone --depth 1 "${REPO_URL}" src
-          fi
-          go run scripts/patch_onering.go singbox src
+          echo "Target SagerNet/sing-box latest stable: ${LATEST_SB}"
+
+          git clone --depth 1 "${OR_REPO}" src
+          cd src
+
+          # Pastikan tag with_ebpf ikut aktif di skrip build.sh
+          sed -i 's/with_gvisor/with_gvisor,with_ebpf/g' build.sh
+
+          bash build.sh --ver "${LATEST_SB}" "${{ matrix.target }}"
       
       - name: Generate eBPF Bytecode & Compile Binary
         run: |
