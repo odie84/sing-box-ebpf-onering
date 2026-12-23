@@ -35,16 +35,18 @@ jobs:
 
       - name: Clone Latest Sing-box & Apply OneRing Patch
         run: |
-          GH_HOST="https://github.com"
-          API_HOST="https://github.com"
-          REPO="SagerNet/sing-box"
+          REPO_URL="https://github.com"
           if [ -n "${{ github.event.inputs.ref }}" ]; then
             TARGET_REF="${{ github.event.inputs.ref }}"
           else
-            TARGET_REF=$(curl -fsSL -H "User-Agent: GitHub-Actions" "${API_HOST}/repos/${REPO}/releases/latest" | grep -Po '"tag_name":\s*"\K[^"]+' || echo "dev-next")
+            TARGET_REF=$(git ls-remote --tags --sort="-v:refname" "${REPO_URL}" "refs/tags/v*" | head -n 1 | sed 's|.*refs/tags/||; s|\^{}||')
           fi
-          echo "Building Sing-box version: ${TARGET_REF}"
-          git clone --depth 1 --branch "${TARGET_REF}" "${GH_HOST}/${REPO}.git" src
+          echo "Building Sing-box version: ${TARGET_REF:-default}"
+          if [ -n "${TARGET_REF}" ]; then
+            git clone --depth 1 --branch "${TARGET_REF}" "${REPO_URL}" src
+          else
+            git clone --depth 1 "${REPO_URL}" src
+          fi
           go run scripts/patch_onering.go singbox src
       
       - name: Generate eBPF Bytecode & Compile Binary
