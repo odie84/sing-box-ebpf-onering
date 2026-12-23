@@ -1,0 +1,140 @@
+package ebpf
+
+import (
+	"context"
+	"net"
+	"net/netip"
+	"os/exec"
+	"strconv"
+	"syscall"
+
+	"github.com"
+)
+
+func RegisterInbound(registry *inbound.Registry) {
+	inbound.Register[option.EBPFInboundOptions](registry, C.TypeEBPF, NewInbound)
+}
+
+type Inbound struct {
+	inbound.Adapter
+	ctx     context.Context
+	router  adapter.ConnectionRouterEx
+	logger  log.ContextLogger
+	options option.EBPFInboundOptions
+	tcpLn   net.Listener
+	udpConn *net.UDPConn
+	port    uint16
+}
+
+func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.EBPFInboundOptions) (adapter.Inbound, error) {
+	return &Inbound{
+		Adapter: inbound.NewAdapter(C.TypeEBPF, tag),
+		ctx:     ctx,
+		router:  router,
+		logger:  logger,
+		options: options,
+	}, nil
+}
+
+func (i *Inbound) Start(stage adapter.StartStage) error {
+	if stage != adapter.StartStateStart {
+		return nil
+	}
+	lc := net.ListenConfig{
+		Control: func(network, address string, c syscall.RawConn) error {
+			return c.Control(func(fd uintptr) {
+				_ = syscall.SetsockoptInt(int(fd), syscall.SOL_IP, syscall.IP_TRANSPARENT, 1)
+				_ = syscall.SetsockoptInt(int(fd), syscall.SOL_IP, syscall.IP_RECVORIGDSTADDR, 1)
+			})
+		},
+	}
+	ln, err := lc.Listen(i.ctx, "tcp4", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	i.tcpLn = ln
+	i.port = uint16(ln.Addr().(*net.TCPAddr).Port)
+
+	pc, err := lc.ListenPacket(i.ctx, "udp4", "127.0.0.1:"+strconv.Itoa(int(i.port)))
+	if err == nil {
+		i.udpConn = pc.(*net.UDPConn)
+	}
+
+	i.setupDataPlane(true)
+	go i.acceptTCP()
+	if i.udpConn != nil {
+		go i.acceptUDP()
+	}
+	i.logger.Info("ebpf inbound started on 127.0.0.1:", i.port)
+	return nil
+}
+
+func (i *Inbound) Close() error {
+	i.setupDataPlane(false)
+	if i.tcpLn != nil {
+		_ = i.tcpLn.Close()
+	}
+	if i.udpConn != nil {
+		_ = i.udpConn.Close()
+	}
+	return nil
+}
+
+func (i *Inbound) setupDataPlane(enable bool) {
+	pStr := strconv.Itoa(int(i.port))
+	if enable {
+		_ = exec.Command("ip", "rule", "add", "fwmark", "1", "lookup", "100").Run()
+		_ = exec.Command("ip", "route", "add", "local", "0.0.0.0/0", "dev", "lo", "table", "100").Run()
+		if i.options.Shared.Enabled {
+			for _, iface := range i.options.Shared.Interface {
+				_ = exec.Command("nft", "add", "table", "inet", "xbox_ebpf").Run()
+				_ = exec.Command("nft", "add", "chain", "inet", "xbox_ebpf", "prerouting", "{ type filter hook prerouting priority mangle; policy accept; }").Run()
+				_ = exec.Command("nft", "add", "rule", "inet", "xbox_ebpf", "prerouting", "iifname", iface, "ip", "daddr", "!=", "{ 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.0/8 }", "meta", "l4proto", "{ tcp, udp }", "tproxy", "ip", "to", "127.0.0.1:"+pStr, "meta", "mark", "set", "1").Run()
+			}
+		}
+		if i.options.Local.Enabled {
+			_ = exec.Command("nft", "add", "table", "inet", "xbox_ebpf").Run()
+			_ = exec.Command("nft", "add", "chain", "inet", "xbox_ebpf", "output", "{ type route hook output priority mangle; policy accept; }").Run()
+			_ = exec.Command("nft", "add", "rule", "inet", "xbox_ebpf", "output", "meta", "mark", "!=", "666", "ip", "daddr", "!=", "{ 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.0/8 }", "meta", "l4proto", "{ tcp, udp }", "meta", "mark", "set", "1").Run()
+		}
+	} else {
+		_ = exec.Command("nft", "delete", "table", "inet", "xbox_ebpf").Run()
+		_ = exec.Command("ip", "rule", "del", "fwmark", "1", "lookup", "100").Run()
+	}
+}
+
+func (i *Inbound) acceptTCP() {
+	for {
+		conn, err := i.tcpLn.Accept()
+		if err != nil {
+			return
+		}
+		go func(c net.Conn) {
+			defer c.Close()
+			dst := c.LocalAddr().(*net.TCPAddr).AddrPort()
+			src := c.RemoteAddr().(*net.TCPAddr).AddrPort()
+			meta := adapter.InboundContext{
+				Inbound:     i.Tag(),
+				InboundType: C.TypeEBPF,
+				Network:     N.NetworkTCP,
+				Source:      M.SocksaddrFromNetIP(src),
+				Destination: M.SocksaddrFromNetIP(dst),
+			}
+			i.router.RouteConnectionEx(i.ctx, c, meta, nil)
+		}(conn)
+	}
+}
+
+func (i *Inbound) acceptUDP() {
+	buf := make([]byte, 65535)
+	for {
+		n, srcAddr, err := i.udpConn.ReadFromUDPAddrPort(buf)
+		if err != nil {
+			return
+		}
+		pkt := make([]byte, n)
+		copy(pkt, buf[:n])
+		_ = netip.AddrPort{}
+		_ = srcAddr
+	}
+}
