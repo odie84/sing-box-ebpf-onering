@@ -46,9 +46,22 @@ if c_v2.exists():
 # Register V2RayXHTTPOptions in option/v2ray_transport.go
 o_v2 = sb / "option" / "v2ray_transport.go"
 t = o_v2.read_text()
-print("=== EXACT option/v2ray_transport.go ===")
-print(t)
-raise RuntimeError("Inspect option/v2ray_transport.go")
+if "V2RayXHTTPOptions" not in t:
+    t = t.replace('enum:"http,ws,quic,grpc,httpupgrade"', 'enum:"http,ws,quic,grpc,httpupgrade,xhttp"')
+    t = t.replace('HTTPUpgradeOptions V2RayHTTPUpgradeOptions `json:"-"`', 'HTTPUpgradeOptions V2RayHTTPUpgradeOptions `json:"-"`\n\tXHTTPOptions       V2RayXHTTPOptions       `json:"-"`')
+    t = t.replace('\tcase C.V2RayTransportTypeHTTPUpgrade:\n\t\tv = o.HTTPUpgradeOptions', '\tcase C.V2RayTransportTypeHTTPUpgrade:\n\t\tv = o.HTTPUpgradeOptions\n\tcase C.V2RayTransportTypeXHTTP:\n\t\tv = o.XHTTPOptions')
+    t = t.replace('\tcase C.V2RayTransportTypeHTTPUpgrade:\n\t\tv = &o.HTTPUpgradeOptions', '\tcase C.V2RayTransportTypeHTTPUpgrade:\n\t\tv = &o.HTTPUpgradeOptions\n\tcase C.V2RayTransportTypeXHTTP:\n\t\tv = &o.XHTTPOptions')
+    t = t.replace('{Value: C.V2RayTransportTypeHTTPUpgrade, StructType: reflect.TypeFor[V2RayHTTPUpgradeOptions]()},', '{Value: C.V2RayTransportTypeHTTPUpgrade, StructType: reflect.TypeFor[V2RayHTTPUpgradeOptions]()},\n\t\t\t{Value: C.V2RayTransportTypeXHTTP, StructType: reflect.TypeFor[V2RayXHTTPOptions]()},')
+    t += '''
+type V2RayXHTTPOptions struct {
+\tHost    string               `json:"host,omitempty"`
+\tPath    string               `json:"path,omitempty"`
+\tMode    string               `json:"mode,omitempty"`
+\tHeaders badoption.HTTPHeader `json:"headers,omitempty"`
+\tExtra   any                  `json:"extra,omitempty"`
+}
+'''
+    o_v2.write_text(t)
 
 # Register in transport/v2ray/transport.go
 tr_v2 = sb / "transport" / "v2ray" / "transport.go"
