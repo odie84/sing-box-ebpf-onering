@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	stdlibtls "crypto/tls"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -72,7 +71,7 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 		},
 	}
 	if tlsConfig != nil {
-		tr.DialTLSContext = func(ctx context.Context, network, addr string, _ *stdlibtls.Config) (net.Conn, error) {
+		tr.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			rawConn, err := dialer.DialContext(ctx, N.NetworkTCP, serverAddr)
 			if err != nil {
 				return nil, err
