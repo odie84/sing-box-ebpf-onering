@@ -57,7 +57,7 @@ jobs:
           cd sb-upstream
           SB_VER="${{ github.event.inputs.ver }}"
           SB_VER="${SB_VER:-v1.14.11}"
-          VER_CLEAN="${SB_VER#v}-ebpf-onering"
+          VER_CLEAN="${SB_VER#v}"
           HOST="github.com"
           PATH_CONST="sagernet/sing-box/constant"
           PKG_CONST="${HOST}/${PATH_CONST}"
