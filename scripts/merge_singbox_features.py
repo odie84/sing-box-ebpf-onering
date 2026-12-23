@@ -47,14 +47,19 @@ if c_v2.exists():
 o_v2 = sb / "option" / "v2ray_transport.go"
 t = o_v2.read_text()
 if "V2RayXHTTPOptions" not in t:
+    if '"encoding/json"' not in t:
+        t = t.replace('import (\n', 'import (\n\t"encoding/json"\n', 1)
     t, n1 = re.subn(r'(HTTPUpgradeOptions\s+V2RayHTTPUpgradeOptions[^\n]*)', r'\1\n\tXHTTPOptions V2RayXHTTPOptions `json:"-"`', t, count=1)
-    t, n2 = re.subn(
-        r'(\tcase C\.V2RayTransportTypeHTTPUpgrade:\n(?:\t\t[^\n]+\n)+)',
-        lambda m: m.group(1) + m.group(1).replace("V2RayTransportTypeHTTPUpgrade", "V2RayTransportTypeXHTTP").replace("HTTPUpgradeOptions", "XHTTPOptions"),
-        t
-    )
-    assert n1 == 1 and n2 >= 1, f"Failed to patch option/v2ray_transport.go (n1={n1}, n2={n2})"
-    t += '\ntype V2RayXHTTPOptions struct {\n\tHost    string               `json:"host,omitempty"`\n\tPath    string               `json:"path,omitempty"`\n\tMode    string               `json:"mode,omitempty"`\n\tHeaders badoption.HTTPHeader `json:"headers,omitempty"`\n}\n'
+    assert n1 == 1, "Failed to inject XHTTPOptions field"
+    t += '''
+type V2RayXHTTPOptions struct {
+\tHost    string               `json:"host,omitempty"`
+\tPath    string               `json:"path,omitempty"`
+\tMode    string               `json:"mode,omitempty"`
+\tHeaders badoption.HTTPHeader `json:"headers,omitempty"`
+\tExtra   json.RawMessage      `json:"extra,omitempty"`
+}
+'''
     o_v2.write_text(t)
 
 # Register in transport/v2ray/transport.go
