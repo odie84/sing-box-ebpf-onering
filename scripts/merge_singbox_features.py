@@ -98,5 +98,71 @@ if (or_repo / "onering.go").exists():
                     '\t}\n\t' + call_pat.replace("c.config", "cfgUse")
                 )
                 fpath.write_text(txt.replace(call_pat, hook, 1))
+# 2. Inject EBPF Inbound (option/ebpf.go + protocol/ebpf/inbound.go + include/inbound.go)
+ebpf_opt = sb / "option" / "ebpf.go"
+ebpf_opt.write_text('''package option
+
+import "github.com"
+
+type EBPFInboundOptions struct {
+\tNetwork badoption.Listable[string] `json:"network,omitempty"`
+\tLocal   EBPFLocalOptions           `json:"local,omitempty"`
+\tShared  EBPFSharedOptions          `json:"shared,omitempty"`
+}
+
+type EBPFLocalOptions struct {
+\tEnabled              bool   `json:"enabled,omitempty"`
+\tDataPlane            string `json:"data_plane,omitempty"`
+\tDNSMode              string `json:"dns_mode,omitempty"`
+\tIPv6                 bool   `json:"ipv6,omitempty"`
+\tBypassPrivateAddress bool   `json:"bypass_private_address,omitempty"`
+}
+
+type EBPFSharedOptions struct {
+\tEnabled              bool                       `json:"enabled,omitempty"`
+\tDataPlane            string                     `json:"data_plane,omitempty"`
+\tDNSMode              string                     `json:"dns_mode,omitempty"`
+\tInterface            badoption.Listable[string] `json:"interface,omitempty"`
+\tIPv6                 bool                       `json:"ipv6,omitempty"`
+\tBypassPrivateAddress bool                       `json:"bypass_private_address,omitempty"`
+}
+''')
+
+c_proxy = sb / "constant" / "proxy.go"
+if c_proxy.exists():
+    cp = c_proxy.read_text()
+    if "TypeEBPF" not in cp:
+        cp = cp.replace('TypeTun = "tun"', 'TypeTun = "tun"\n\tTypeEBPF = "ebpf"')
+        c_proxy.write_text(cp)
+
+ebpf_dir = sb / "protocol" / "ebpf"
+ebpf_dir.mkdir(parents=True, exist_ok=True)
+ebpf_tmpl = pathlib.Path("scripts/ebpf_inbound.go.tmpl").read_text()
+ebpf_imports = (
+    'import (\n'
+    '\t"context"\n'
+    '\t"net"\n'
+    '\t"net/netip"\n'
+    '\t"os/exec"\n'
+    '\t"strconv"\n'
+    '\t"syscall"\n\n'
+    f'\t"{GH_SB}/adapter"\n'
+    f'\t"{GH_SB}/adapter/inbound"\n'
+    f'\tC "{GH_SB}/constant"\n'
+    f'\t"{GH_SB}/log"\n'
+    f'\t"{GH_SB}/option"\n'
+    f'\tM "{GH_SG}/common/metadata"\n'
+    f'\tN "{GH_SG}/common/network"\n'
+    ')'
+)
+(ebpf_dir / "inbound.go").write_text(re.sub(r'import\s*\([\s\S]*?\)', ebpf_imports, ebpf_tmpl, count=1))
+
+inc_in = sb / "include" / "inbound.go"
+if inc_in.exists():
+    ii = inc_in.read_text()
+    if "protocol/ebpf" not in ii:
+        ii = ii.replace(f'"{GH_SB}/protocol/tun"', f'"{GH_SB}/protocol/tun"\n\t"{GH_SB}/protocol/ebpf"')
+        ii = ii.replace('tun.RegisterInbound(registry)', 'tun.RegisterInbound(registry)\n\tebpf.RegisterInbound(registry)')
+        inc_in.write_text(ii)
 
 print("Successfully merged XHTTP + eBPF + OneRing v2 into sb-upstream!")
