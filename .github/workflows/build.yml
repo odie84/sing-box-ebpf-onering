@@ -41,12 +41,12 @@ jobs:
           if [ -n "${{ github.event.inputs.ref }}" ]; then
             TARGET_REF="${{ github.event.inputs.ref }}"
           else
-            TARGET_REF=$(curl -fsSL "${API_HOST}/repos/${REPO}/releases/latest" | grep -Po '"tag_name":\s*"\K[^"]+' || echo "main")
+            TARGET_REF=$(curl -fsSL -H "User-Agent: GitHub-Actions" "${API_HOST}/repos/${REPO}/releases/latest" | grep -Po '"tag_name":\s*"\K[^"]+' || echo "dev-next")
           fi
           echo "Building Sing-box version: ${TARGET_REF}"
           git clone --depth 1 --branch "${TARGET_REF}" "${GH_HOST}/${REPO}.git" src
           go run scripts/patch_onering.go singbox src
-
+      
       - name: Generate eBPF Bytecode & Compile Binary
         run: |
           mkdir -p release
