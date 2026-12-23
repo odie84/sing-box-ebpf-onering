@@ -1,5 +1,13 @@
 import pathlib, shutil
 
+p = pathlib.Path("scripts/merge_singbox_features.py")
+txt = p.read_text()
+
+txt = txt.replace('\t"context"\n', '\t"context"\n\tstdlibtls "crypto/tls"\n', 1)
+txt = txt.replace('_ *tls.Config', '_ *stdlibtls.Config', 1)
+
+p.write_text(txt)
+
 sb = pathlib.Path("sb-upstream")
 ebpf_repo = pathlib.Path("sb-ebpf")
 or_repo = pathlib.Path("onering-kit")
