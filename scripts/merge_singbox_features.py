@@ -1,13 +1,5 @@
 import pathlib, shutil
 
-p = pathlib.Path("scripts/merge_singbox_features.py")
-txt = p.read_text()
-
-txt = txt.replace('\t"context"\n', '\t"context"\n\tstdlibtls "crypto/tls"\n', 1)
-txt = txt.replace('_ *tls.Config', '_ *stdlibtls.Config', 1)
-
-p.write_text(txt)
-
 sb = pathlib.Path("sb-upstream")
 ebpf_repo = pathlib.Path("sb-ebpf")
 or_repo = pathlib.Path("onering-kit")
@@ -15,7 +7,6 @@ or_repo = pathlib.Path("onering-kit")
 GH_SB = "github.com" + "/sagernet/sing-box"
 GH_SG = "github.com" + "/sagernet/sing"
 
-# 1. Inject XHTTP transport (transport/v2rayxhttp)
 xhttp_dir = sb / "transport" / "v2rayxhttp"
 xhttp_dir.mkdir(parents=True, exist_ok=True)
 
@@ -23,6 +14,7 @@ client_go = f'''package v2rayxhttp
 
 import (
 \t"context"
+\tstdlibtls "crypto/tls"
 \t"io"
 \t"net"
 \t"net/http"
@@ -84,7 +76,7 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 \t}}
 \tif tlsConfig != nil {{
 \t\ttr := &http2.Transport{{
-\t\t\tDialTLSContext: func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {{
+\t\t\tDialTLSContext: func(ctx context.Context, network, addr string, _ *stdlibtls.Config) (net.Conn, error) {{
 \t\t\t\trawConn, err := dialer.DialContext(ctx, N.NetworkTCP, serverAddr)
 \t\t\t\tif err != nil {{
 \t\t\t\t\treturn nil, err
@@ -103,7 +95,6 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 \t}}
 \treturn c, nil
 }}
-
 func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {{
 \tpr, pw := io.Pipe()
 \tscheme := "http"
@@ -187,8 +178,6 @@ func (x *xhttpConn) Close() error {{
 func (x *xhttpConn) LocalAddr() net.Addr              {{ return &net.TCPAddr{{}} }}
 func (x *xhttpConn) RemoteAddr() net.Addr             {{ return &net.TCPAddr{{}} }}
 func (x *xhttpConn) SetDeadline(_ time.Time) error    {{ return nil }}
-func (x *xhttpConn) SetReadDeadline(_ time.Time) error {{ return nil }}
-func (x *xhttpConn) SetWriteDeadline(_ time.Time) error {{ return nil }}
 func (x *xhttpConn) ReadBuffer(buffer *buf.Buffer) error {{
 \t_, err := buffer.ReadOnceFrom(x)
 \treturn err
