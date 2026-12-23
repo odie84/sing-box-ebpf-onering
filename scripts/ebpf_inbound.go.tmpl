@@ -11,6 +11,12 @@ import (
 	"github.com"
 )
 
+const TypeEBPF = "ebpf"
+
+func RegisterInbound(registry *inbound.Registry) {
+	inbound.Register[option.EBPFInboundOptions](registry, TypeEBPF, NewInbound)
+}
+
 func RegisterInbound(registry *inbound.Registry) {
 	inbound.Register[option.EBPFInboundOptions](registry, C.TypeEBPF, NewInbound)
 }
