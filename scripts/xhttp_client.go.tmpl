@@ -1,0 +1,34 @@
+package v2rayxhttp
+
+import (
+	"context"
+	stdlibtls "crypto/tls"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com"
+	"github.com"
+	"github.com"
+	"github.com"
+	"github.com"
+	M "github.com"
+	N "github.com"
+	"golang.org/x/net/http2"
+)
+
+var _ adapter.V2RayClientTransport = (*Client)(nil)
+
+type Client struct {
+	ctx        context.Context
+	dialer     N.Dialer
+	serverAddr M.Socksaddr
+	host       string
+	path       string
+	headers    http.Header
+	tlsConfig  tls.Config
+	client     *http.Client
+}
