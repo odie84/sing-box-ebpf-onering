@@ -47,8 +47,6 @@ if c_v2.exists():
 o_v2 = sb / "option" / "v2ray_transport.go"
 t = o_v2.read_text()
 if "V2RayXHTTPOptions" not in t:
-    if '"encoding/json"' not in t:
-        t = t.replace('import (\n', 'import (\n\t"encoding/json"\n', 1)
     t, n1 = re.subn(r'(HTTPUpgradeOptions\s+V2RayHTTPUpgradeOptions[^\n]*)', r'\1\n\tXHTTPOptions V2RayXHTTPOptions `json:"-"`', t, count=1)
     assert n1 == 1, "Failed to inject XHTTPOptions field"
     t += '''
@@ -57,7 +55,7 @@ type V2RayXHTTPOptions struct {
 \tPath    string               `json:"path,omitempty"`
 \tMode    string               `json:"mode,omitempty"`
 \tHeaders badoption.HTTPHeader `json:"headers,omitempty"`
-\tExtra   json.RawMessage      `json:"extra,omitempty"`
+\tExtra   any                  `json:"extra,omitempty"`
 }
 '''
     o_v2.write_text(t)
