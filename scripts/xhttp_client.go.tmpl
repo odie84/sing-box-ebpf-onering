@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -62,28 +63,30 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 	}
 	mode := strings.ToLower(strings.TrimSpace(options.Mode))
 	if mode == "" || mode == "auto" {
-		mode = "packet-up"
+		mode = "stream-up"
 	}
-	tr := &http.Transport{
-		ForceAttemptHTTP2: true,
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return dialer.DialContext(ctx, N.NetworkTCP, serverAddr)
-		},
-	}
+	var rt http.RoundTripper
 	if tlsConfig != nil {
-		tr.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			rawConn, err := dialer.DialContext(ctx, N.NetworkTCP, serverAddr)
-			if err != nil {
-				return nil, err
-			}
-			return tls.ClientHandshake(ctx, rawConn, tlsConfig)
+		rt = &http2.Transport{
+			DialTLSContext: func(ctx context.Context, network, addr string, _ *stdlibtls.Config) (net.Conn, error) {
+				rawConn, err := dialer.DialContext(ctx, N.NetworkTCP, serverAddr)
+				if err != nil {
+					return nil, err
+				}
+				return tls.ClientHandshake(ctx, rawConn, tlsConfig)
+			},
 		}
-		_ = http2.ConfigureTransport(tr)
+	} else {
+		rt = &http.Transport{
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				return dialer.DialContext(ctx, N.NetworkTCP, serverAddr)
+			},
+		}
 	}
 	return &Client{
 		ctx: ctx, dialer: dialer, serverAddr: serverAddr,
 		host: host, path: path, mode: mode, headers: headers,
-		tlsConfig: tlsConfig, client: &http.Client{Transport: tr},
+		tlsConfig: tlsConfig, client: &http.Client{Transport: rt},
 	}, nil
 }
 
