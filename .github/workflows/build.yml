@@ -1,70 +1,62 @@
-name: Build sing-box eBPF + OneRing (ARM64)
-
+name: Build Sing-box Latest (XHTTP + eBPF + OneRing)
 on:
-  push:
-    branches: [ main ]
   workflow_dispatch:
-
+    inputs:
+      ref:
+        description: "Branch atau tag Sing-box (kosongkan untuk versi terbaru/main)"
+        required: false
+        default: ""
 permissions:
   contents: write
 
 jobs:
-  build:
+  build-singbox:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            goarch: amd64
+          - arch: arm64
+            goarch: arm64
     steps:
-      - name: Set up Go
+      - name: Checkout Workflow Repo
+        uses: actions/checkout@v4
+
+      - name: Setup Go Latest
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25.5'
+          go-version: "1.24"
 
-      - name: Install build dependencies
-        run: sudo apt-get update && sudo apt-get install -y clang llvm libbpf-dev linux-libc-dev
-
-      - name: Clone reF1nd/sing-box (eBPF) and jhopan/singbox-onering
+      - name: Install eBPF & C Build Tools
         run: |
-          GH="https://github.com"
-          git clone "${GH}/reF1nd/sing-box.git" sb-src
-          cd sb-src
-          EBPF_REF=$(git log --all --grep="ebpf" -n 1 --format="%H")
-          if [ -n "$EBPF_REF" ]; then
-            git checkout "$EBPF_REF"
+          sudo apt-get update
+          sudo apt-get install -y clang llvm libbpf-dev linux-libc-dev make git
+
+      - name: Clone Latest Sing-box & Apply OneRing Patch
+        run: |
+          if [ -n "${{ github.event.inputs.ref }}" ]; then
+            git clone --depth 1 --branch "${{ github.event.inputs.ref }}" https://github.com src
+          else
+            LATEST_TAG=$(curl -fsSL https://github.com | grep -Po '"tag_name":\s*"\K[^"]+' || echo "main")
+            echo "Building Sing-box version: $LATEST_TAG"
+            git clone --depth 1 --branch "$LATEST_TAG" https://github.com src
           fi
-          cd ..
-          git clone --depth 1 "${GH}/jhopan/singbox-onering.git" or-kit
+          go run scripts/patch_onering.go singbox src
 
-      - name: Apply OneRing TLS patch
+      - name: Generate eBPF Bytecode & Compile Binary
         run: |
-          cp or-kit/onering.go sb-src/common/tls/onering.go
-          cd sb-src
-          python3 - << 'EOF'
-          for fn in ["common/tls/std_client.go", "common/tls/utls_client.go"]:
-              s = open(fn).read()
-              target = "serverName = options.ServerName"
-              assert target in s, f"{target} tidak ditemukan di {fn}"
-              s = s.replace(
-                  target,
-                  target + '\n\t\tif real, _ := ParseOneRing(serverName); real != "" { serverName = real }',
-                  1
-              )
-              open(fn, "w").write(s)
-          EOF
-          grep -rn "ParseOneRing" common/tls/
+          mkdir -p release
+          cd src
+          go generate ./experimental/ebpf/... 2>/dev/null || go generate ./inbound/... 2>/dev/null || true
+          CGO_ENABLED=0 GOOS=linux GOARCH=${{ matrix.goarch }} go build \
+            -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_ech,with_ebpf" \
+            -trimpath -ldflags "-s -w -buildid=" \
+            -o ../release/sing-box-xhttp-ebpf-onering-linux-${{ matrix.arch }} ./cmd/sing-box
 
-      - name: Compile ARM64 binary with clean version
-        run: |
-          cd sb-src
-          MOD="github.com"
-          SB_VER=$(git describe --tags --abbrev=0 2>/dev/null | sed -E 's/-[0-9]+-g[0-9a-f]+//g' || echo "v1.14.10")
-          echo "SB_VER=${SB_VER}" >> $GITHUB_ENV
-          echo "RELEASE_TAG=${SB_VER}-ebpf-onering" >> $GITHUB_ENV
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build \
-            -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_acme,with_dhcp,with_ebpf,with_shadowsocksr,with_tor" \
-            -trimpath -ldflags="-s -w -X ${MOD}/sagernet/sing-box/constant.Version=${SB_VER}-ebpf-onering" \
-            -o ../sing-box-ebpf-onering-linux-arm64 ./cmd/sing-box
-
-      - name: Publish to GitHub Release
+      - name: Upload Binary to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: Sing-box-eBPF-Onering (AArch64 Standalone)
-          files: sing-box-ebpf-onering-linux-arm64
-          make_latest: true
+          tag_name: latest-cores
+          name: sing-box Custom Cores (XHTTP + eBPF + OneRing)
+          files: release/*
