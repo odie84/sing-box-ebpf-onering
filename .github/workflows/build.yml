@@ -58,7 +58,9 @@ jobs:
           SB_VER="${{ github.event.inputs.ver }}"
           SB_VER="${SB_VER:-v1.14.11}"
           VER_CLEAN="${SB_VER#v}-ebpf-onering"
-          PKG_CONST="github.com"
+          HOST="github.com"
+          PATH_CONST="sagernet/sing-box/constant"
+          PKG_CONST="${HOST}/${PATH_CONST}"
           go mod tidy
           for d in protocol/ebpf inbound/ebpf experimental/ebpf; do
             [ -d "$d" ] && go generate "./$d/..." || true
