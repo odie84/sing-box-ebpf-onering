@@ -14,6 +14,7 @@ xhttp_dir.mkdir(parents=True, exist_ok=True)
 tmpl = pathlib.Path("scripts/xhttp_client.go.tmpl").read_text()
 proper_imports = (
     'import (\n'
+    '\t"bytes"\n'
     '\t"context"\n'
     '\t"crypto/rand"\n'
     '\tstdlibtls "crypto/tls"\n'
@@ -35,19 +36,17 @@ proper_imports = (
     '\t"golang.org/x/net/http2"\n'
     ')'
 )
-
 client_code = re.sub(r'import\s*\([\s\S]*?\)', proper_imports, tmpl, count=1)
 (xhttp_dir / "client.go").write_text(client_code)
 
 # Register V2RayTransportTypeXHTTP in constant/v2ray.go
 c_v2 = sb / "constant" / "v2ray.go"
-if c_v2.exists():
-    t = c_v2.read_text()
-    if "V2RayTransportTypeXHTTP" not in t:
-        t = t.replace('V2RayTransportTypeHTTPUpgrade = "httpupgrade"', 'V2RayTransportTypeHTTPUpgrade = "httpupgrade"\n\tV2RayTransportTypeXHTTP       = "xhttp"')
-        c_v2.write_text(t)
+t = c_v2.read_text()
+if "V2RayTransportTypeXHTTP" not in t:
+    t = t.replace('V2RayTransportTypeHTTPUpgrade = "httpupgrade"', 'V2RayTransportTypeHTTPUpgrade = "httpupgrade"\n\tV2RayTransportTypeXHTTP       = "xhttp"')
+    c_v2.write_text(t)
 
-# Register V2RayXHTTPOptions in option/v2ray_transport.go
+# Register V2RayXHTTPOptions in option/v2ray_transport.go (v1.14+)
 o_v2 = sb / "option" / "v2ray_transport.go"
 t = o_v2.read_text()
 if "V2RayXHTTPOptions" not in t:
@@ -56,25 +55,16 @@ if "V2RayXHTTPOptions" not in t:
     t = t.replace('\tcase C.V2RayTransportTypeHTTPUpgrade:\n\t\tv = o.HTTPUpgradeOptions', '\tcase C.V2RayTransportTypeHTTPUpgrade:\n\t\tv = o.HTTPUpgradeOptions\n\tcase C.V2RayTransportTypeXHTTP:\n\t\tv = o.XHTTPOptions')
     t = t.replace('\tcase C.V2RayTransportTypeHTTPUpgrade:\n\t\tv = &o.HTTPUpgradeOptions', '\tcase C.V2RayTransportTypeHTTPUpgrade:\n\t\tv = &o.HTTPUpgradeOptions\n\tcase C.V2RayTransportTypeXHTTP:\n\t\tv = &o.XHTTPOptions')
     t = t.replace('{Value: C.V2RayTransportTypeHTTPUpgrade, StructType: reflect.TypeFor[V2RayHTTPUpgradeOptions]()},', '{Value: C.V2RayTransportTypeHTTPUpgrade, StructType: reflect.TypeFor[V2RayHTTPUpgradeOptions]()},\n\t\t\t{Value: C.V2RayTransportTypeXHTTP, StructType: reflect.TypeFor[V2RayXHTTPOptions]()},')
-    t += '''
-type V2RayXHTTPOptions struct {
-\tHost    string               `json:"host,omitempty"`
-\tPath    string               `json:"path,omitempty"`
-\tMode    string               `json:"mode,omitempty"`
-\tHeaders badoption.HTTPHeader `json:"headers,omitempty"`
-\tExtra   any                  `json:"extra,omitempty"`
-}
-'''
+    t += '\ntype V2RayXHTTPOptions struct {\n\tHost    string               `json:"host,omitempty"`\n\tPath    string               `json:"path,omitempty"`\n\tMode    string               `json:"mode,omitempty"`\n\tHeaders badoption.HTTPHeader `json:"headers,omitempty"`\n\tExtra   any                  `json:"extra,omitempty"`\n}\n'
     o_v2.write_text(t)
 
 # Register in transport/v2ray/transport.go
 tr_v2 = sb / "transport" / "v2ray" / "transport.go"
-if tr_v2.exists():
-    t = tr_v2.read_text()
-    if "v2rayxhttp" not in t:
-        t = t.replace(f'"{GH_SB}/transport/v2rayhttpupgrade"', f'"{GH_SB}/transport/v2rayhttpupgrade"\n\t"{GH_SB}/transport/v2rayxhttp"')
-        t = t.replace('case C.V2RayTransportTypeHTTPUpgrade:\n\t\treturn v2rayhttpupgrade.NewClient(ctx, dialer, serverAddr, options.HTTPUpgradeOptions, tlsConfig)', 'case C.V2RayTransportTypeHTTPUpgrade:\n\t\treturn v2rayhttpupgrade.NewClient(ctx, dialer, serverAddr, options.HTTPUpgradeOptions, tlsConfig)\n\tcase C.V2RayTransportTypeXHTTP:\n\t\treturn v2rayxhttp.NewClient(ctx, dialer, serverAddr, options.XHTTPOptions, tlsConfig)')
-        tr_v2.write_text(t)
+t = tr_v2.read_text()
+if "v2rayxhttp" not in t:
+    t = t.replace(f'"{GH_SB}/transport/v2rayhttpupgrade"', f'"{GH_SB}/transport/v2rayhttpupgrade"\n\t"{GH_SB}/transport/v2rayxhttp"')
+    t = t.replace('case C.V2RayTransportTypeHTTPUpgrade:\n\t\treturn v2rayhttpupgrade.NewClient(ctx, dialer, serverAddr, options.HTTPUpgradeOptions, tlsConfig)', 'case C.V2RayTransportTypeHTTPUpgrade:\n\t\treturn v2rayhttpupgrade.NewClient(ctx, dialer, serverAddr, options.HTTPUpgradeOptions, tlsConfig)\n\tcase C.V2RayTransportTypeXHTTP:\n\t\treturn v2rayxhttp.NewClient(ctx, dialer, serverAddr, options.XHTTPOptions, tlsConfig)')
+    tr_v2.write_text(t)
 
 # 2. Inject eBPF packages from fork if present
 if ebpf_repo.exists():
