@@ -30,8 +30,8 @@ jobs:
 
       - name: Checkout CHIZI-0618/sing-box & OneRing
         run: |
-          git clone --depth 1 https://github.com sb-upstream
-          git clone --depth 1 https://github.com onering-kit
+          git clone --depth 1 https://github.com/CHIZI-0618/sing-box.git sb-upstream
+          git clone --depth 1 https://github.com/jhopan/clash-onering.git onering-kit
 
       - name: Merge XHTTP & OneRing v2
         run: |
