@@ -66,7 +66,7 @@ int xbox_cgroup_connect4(struct bpf_sock_addr *ctx) {
 
     struct flow_key fk = {};
     fk.src_ip = bpf_htonl(0x7f000001);
-    fk.src_port = (__u16)bpf_get_socket_cookie(ctx);
+    fk.src_port = 0;
     fk.proto = IPPROTO_TCP;
 
     struct orig_dst od = {};
