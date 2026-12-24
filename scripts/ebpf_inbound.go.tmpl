@@ -102,6 +102,7 @@ func (i *Inbound) attachEBPF() error {
 	portVal := uint32(i.port)
 	if m := coll.Maps["cfg_map"]; m != nil {
 		_ = m.Put(zero, portVal)
+		_ = m.Put(uint32(1), uint32(os.Getpid()))
 	}
 
 	_ = exec.Command("sysctl", "-w", "net.ipv4.conf.all.route_localnet=1").Run()
