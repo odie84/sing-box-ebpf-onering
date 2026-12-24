@@ -54,6 +54,12 @@ SEC("cgroup/connect4")
 int xbox_cgroup_connect4(struct bpf_sock_addr *ctx) {
     if (ctx->protocol != IPPROTO_TCP) return 1;
     if (ctx->sk && ctx->sk->mark == 0x29a) return 1;
+
+    __u32 one = 1;
+    __u32 *sb_pid = bpf_map_lookup_elem(&cfg_map, &one);
+    __u32 cur_pid = (__u32)(bpf_get_current_pid_tgid() >> 32);
+    if (sb_pid && *sb_pid != 0 && cur_pid == *sb_pid) return 1;
+
     __u32 zero = 0;
     __u32 *proxy_port = bpf_map_lookup_elem(&cfg_map, &zero);
     if (!proxy_port || *proxy_port == 0) return 1;
