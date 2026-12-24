@@ -132,7 +132,4 @@ int xbox_tc_ingress(struct __sk_buff *skb) {
     }
     return TC_ACT_OK;
 }
-
-
-    return TC_ACT_OK;
-}
+char _license[] SEC("license") = "GPL";
