@@ -102,6 +102,11 @@ func (i *Inbound) attachEBPF() error {
 		_ = m.Put(zero, portVal)
 	}
 
+	_ = exec.Command("sysctl", "-w", "net.ipv4.conf.all.route_localnet=1").Run()
+	_ = exec.Command("sysctl", "-w", "net.ipv4.conf.all.accept_local=1").Run()
+	_ = exec.Command("sysctl", "-w", "net.ipv4.conf.lo.accept_local=1").Run()
+	_ = exec.Command("sysctl", "-w", "net.ipv4.conf.all.rp_filter=0").Run()
+
 	if i.options.Local.Enabled {
 		if prog := coll.Programs["xbox_cgroup_connect4"]; prog != nil {
 			lk, err := link.AttachCgroup(link.CgroupOptions{
@@ -115,18 +120,24 @@ func (i *Inbound) attachEBPF() error {
 		}
 	}
 
-		if i.options.Shared.Enabled {
+	if i.options.Shared.Enabled {
 		_ = exec.Command("modprobe", "sch_ingress").Run()
 		_ = exec.Command("modprobe", "cls_bpf").Run()
 		_ = exec.Command("mount", "-t", "bpf", "bpffs", "/sys/fs/bpf").Run()
 		_ = exec.Command("mkdir", "-p", "/sys/fs/bpf/xbox").Run()
-		_ = exec.Command("rm", "-f", "/sys/fs/bpf/xbox/tc_ingress").Run()
-		if prog := coll.Programs["xbox_tc_ingress"]; prog != nil {
-			if err := prog.Pin("/sys/fs/bpf/xbox/tc_ingress"); err == nil {
+		_ = exec.Command("rm", "-f", "/sys/fs/bpf/xbox/tc_ingress", "/sys/fs/bpf/xbox/tc_egress").Run()
+
+		pIn := coll.Programs["xbox_tc_ingress"]
+		pOut := coll.Programs["xbox_tc_egress"]
+		if pIn != nil && pOut != nil {
+			if pIn.Pin("/sys/fs/bpf/xbox/tc_ingress") == nil && pOut.Pin("/sys/fs/bpf/xbox/tc_egress") == nil {
 				for _, iface := range i.options.Shared.Interface {
+					_ = exec.Command("sysctl", "-w", "net.ipv4.conf."+iface+".rp_filter=0").Run()
 					_ = exec.Command("tc", "qdisc", "replace", "dev", iface, "clsact").Run()
 					_ = exec.Command("tc", "filter", "del", "dev", iface, "ingress").Run()
+					_ = exec.Command("tc", "filter", "del", "dev", iface, "egress").Run()
 					_ = exec.Command("tc", "filter", "add", "dev", iface, "ingress", "protocol", "all", "bpf", "da", "pinned", "/sys/fs/bpf/xbox/tc_ingress").Run()
+					_ = exec.Command("tc", "filter", "add", "dev", iface, "egress", "protocol", "all", "bpf", "da", "pinned", "/sys/fs/bpf/xbox/tc_egress").Run()
 				}
 			}
 		}
@@ -139,7 +150,7 @@ func (i *Inbound) Close() error {
 		for _, iface := range i.options.Shared.Interface {
 			_ = exec.Command("tc", "qdisc", "del", "dev", iface, "clsact").Run()
 		}
-		_ = exec.Command("rm", "-f", "/sys/fs/bpf/xbox/tc_ingress").Run()
+		_ = exec.Command("rm", "-f", "/sys/fs/bpf/xbox/tc_ingress", "/sys/fs/bpf/xbox/tc_egress").Run()
 	}
 	if i.cgLink != nil {
 		_ = i.cgLink.Close()
@@ -154,69 +165,4 @@ func (i *Inbound) Close() error {
 		_ = i.udpConn.Close()
 	}
 	return nil
-}
-func (i *Inbound) lookupOrigDst(src netip.AddrPort, proto uint8) netip.AddrPort {
-	if i.coll == nil {
-		return netip.AddrPort{}
-	}
-	m := i.coll.Maps["orig_dst_map"]
-	if m == nil {
-		return netip.AddrPort{}
-	}
-	ip4 := src.Addr().As4()
-	fk := flowKey{
-		SrcIP:   binary.NativeEndian.Uint32(ip4[:]),
-		SrcPort: htons(src.Port()),
-		Proto:   proto,
-	}
-	var od origDst
-	if err := m.Lookup(fk, &od); err != nil {
-		return netip.AddrPort{}
-	}
-	var dstBytes [4]byte
-	binary.NativeEndian.PutUint32(dstBytes[:], od.DstIP)
-	return netip.AddrPortFrom(netip.AddrFrom4(dstBytes), ntohs(od.DstPort))
-}
-
-func htons(v uint16) uint16 { return (v << 8) | (v >> 8) }
-func ntohs(v uint16) uint16 { return (v << 8) | (v >> 8) }
-
-func (i *Inbound) acceptTCP() {
-	for {
-		conn, err := i.tcpLn.Accept()
-		if err != nil {
-			return
-		}
-		go func(c net.Conn) {
-			defer c.Close()
-			src := c.RemoteAddr().(*net.TCPAddr).AddrPort()
-			dst := i.lookupOrigDst(src, 6)
-			if !dst.IsValid() {
-				return
-			}
-			meta := adapter.InboundContext{
-				Inbound:     i.Tag(),
-				InboundType: TypeEBPF,
-				Network:     N.NetworkTCP,
-				Source:      M.SocksaddrFromNetIP(src),
-				Destination: M.SocksaddrFromNetIP(dst),
-			}
-			i.router.RouteConnectionEx(i.ctx, c, meta, nil)
-		}(conn)
-	}
-}
-
-func (i *Inbound) acceptUDP() {
-	buf := make([]byte, 65535)
-	for {
-		n, src, err := i.udpConn.ReadFromUDPAddrPort(buf)
-		if err != nil {
-			return
-		}
-		dst := i.lookupOrigDst(src, 17)
-		if !dst.IsValid() {
-			continue
-		}
-		_ = n
-	}
 }
