@@ -68,13 +68,10 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 		path = "/" + path
 	}
 	mode := strings.ToLower(strings.TrimSpace(options.Mode))
-	if mode == "" || mode == "auto" {
-		if tlsConfig != nil {
-			mode = "stream-up"
-		} else {
-			mode = "packet-up"
-		}
+		if mode == "" || mode == "auto" {
+		mode = "packet-up"
 	}
+	
 	poolSize := 1
 	if tlsConfig != nil {
 		poolSize = 4
