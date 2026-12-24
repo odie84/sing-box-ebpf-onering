@@ -15,40 +15,25 @@ jobs:
     strategy:
       matrix:
         include:
-          - arch: amd64
-            goarch: amd64
-          - arch: arm64
+          - goos: linux
             goarch: arm64
+            suffix: linux-arm64
     steps:
-      - name: Checkout Workflow Repo
+      - name: Checkout Builder Repo
         uses: actions/checkout@v4
 
       - name: Setup Go Latest
         uses: actions/setup-go@v5
         with:
           go-version: "1.26"
+          cache: false
 
-      - name: Install eBPF Toolchain (clang, llvm, libbpf, bpf2go)
+      - name: Checkout CHIZI-0618/sing-box & OneRing
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang llvm libbpf-dev linux-libc-dev make git python3
-          HOST="github.com"
-          ORG="cilium"
-          PKG="ebpf/cmd/bpf2go@latest"
-          go install "${HOST}/${ORG}/${PKG}"
+          git clone --depth 1 https://github.com sb-upstream
+          git clone --depth 1 https://github.com onering-kit
 
-      - name: Clone Upstream, eBPF Fork & OneRing Kit
-        run: |
-          BASE="https://github.com"
-          SB_VER="${{ github.event.inputs.ver }}"
-          SB_VER="${SB_VER:-v1.14.11}"
-          EBPF_REPO="${{ github.event.inputs.ebpf_repo }}"
-          EBPF_REPO="${EBPF_REPO:-reF1nd/sing-box}"
-          git clone --depth 1 --branch "${SB_VER}" "${BASE}/SagerNet/sing-box.git" sb-upstream
-          git clone --depth 1 "${BASE}/${EBPF_REPO}.git" sb-ebpf || true
-          git clone --depth 1 "${BASE}/jhopan/singbox-onering.git" onering-kit
-
-      - name: Merge XHTTP + eBPF + OneRing
+      - name: Merge XHTTP + OneRing v2
         run: python3 scripts/merge_singbox_features.py
 
       - name: Compile eBPF C & Merge Features
@@ -56,24 +41,17 @@ jobs:
           clang -O2 -g -target bpf -D__TARGET_ARCH_${{ matrix.goarch }} -I/usr/include/$(uname -m)-linux-gnu -c scripts/ebpf_prog.c -o scripts/ebpf_prog.o
           python3 scripts/merge_singbox_features.py
       
-      - name: Generate BPF Objects & Build Binary
+      - name: Tidy & Build Sing-Box
+        working-directory: sb-upstream
         run: |
-          mkdir -p release
-          cd sb-upstream
-          SB_VER="${{ github.event.inputs.ver }}"
-          SB_VER="${SB_VER:-v1.14.11}"
-          VER_CLEAN="${SB_VER#v}"
-          HOST="github.com"
-          PATH_CONST="sagernet/sing-box/constant"
-          PKG_CONST="${HOST}/${PATH_CONST}"
           go mod tidy
-          for d in protocol/ebpf inbound/ebpf experimental/ebpf; do
-            [ -d "$d" ] && go generate "./$d/..." || true
-          done
-          CGO_ENABLED=0 GOOS=linux GOARCH=${{ matrix.goarch }} go build \
+          VERSION=$(git describe --tags --always 2>/dev/null || echo "1.14-chizi-ebpf")
+          CGO_ENABLED=0 GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} go build \
+            -v -trimpath \
             -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_ebpf" \
-            -trimpath -ldflags "-s -w -buildid= -X ${PKG_CONST}.Version=${VER_CLEAN}" \
-            -o ../release/sing-box-ebpf-onering-linux-${{ matrix.arch }} ./cmd/sing-box
+            -ldflags "-X github.com{VERSION} -s -w -buildid=" \
+            -o ../sing-box-${{ matrix.suffix }} \
+            ./cmd/sing-box
 
       - name: Upload Binary to GitHub Release
         uses: softprops/action-gh-release@v2
