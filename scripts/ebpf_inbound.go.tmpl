@@ -167,6 +167,57 @@ func (i *Inbound) Close() error {
 	return nil
 }
 
+func (i *Inbound) lookupOrigDst(src netip.AddrPort, proto uint8) netip.AddrPort {
+	if i.coll == nil {
+		return netip.AddrPort{}
+	}
+	m := i.coll.Maps["orig_dst_map"]
+	if m == nil {
+		return netip.AddrPort{}
+	}
+	ip4 := src.Addr().As4()
+	fk := flowKey{
+		SrcIP:   binary.NativeEndian.Uint32(ip4[:]),
+		SrcPort: htons(src.Port()),
+		Proto:   proto,
+	}
+	var od origDst
+	if err := m.Lookup(fk, &od); err != nil {
+		return netip.AddrPort{}
+	}
+	var dstBytes [4]byte
+	binary.NativeEndian.PutUint32(dstBytes[:], od.DstIP)
+	return netip.AddrPortFrom(netip.AddrFrom4(dstBytes), ntohs(od.DstPort))
+}
+
+func htons(v uint16) uint16 { return (v << 8) | (v >> 8) }
+func ntohs(v uint16) uint16 { return (v << 8) | (v >> 8) }
+
+func (i *Inbound) acceptTCP() {
+	for {
+		conn, err := i.tcpLn.Accept()
+		if err != nil {
+			return
+		}
+		go func(c net.Conn) {
+			defer c.Close()
+			src := c.RemoteAddr().(*net.TCPAddr).AddrPort()
+			dst := i.lookupOrigDst(src, 6)
+			if !dst.IsValid() {
+				return
+			}
+			meta := adapter.InboundContext{
+				Inbound:     i.Tag(),
+				InboundType: TypeEBPF,
+				Network:     N.NetworkTCP,
+				Source:      M.SocksaddrFromNetIP(src),
+				Destination: M.SocksaddrFromNetIP(dst),
+			}
+			i.router.RouteConnectionEx(i.ctx, c, meta, nil)
+		}(conn)
+	}
+}
+
 func (i *Inbound) acceptUDP() {
 	buffer := make([]byte, 65535)
 	for {
