@@ -127,7 +127,7 @@ func (i *Inbound) attachEBPF() error {
 		pOut := coll.Programs["xbox_tc_egress"]
 		for _, ifaceName := range i.options.Shared.Interface {
 			_ = exec.Command("sysctl", "-w", "net.ipv4.conf."+ifaceName+".rp_filter=0").Run()
-			ifi, err := net.InterfaceByName(ifaceName)
+			if i, err := net.InterfaceByName(ifaceName)
 			if err != nil {
 				continue
 			}
@@ -138,6 +138,8 @@ func (i *Inbound) attachEBPF() error {
 					Attach:    ciliumebpf.AttachTCXIngress,
 				}); err == nil {
 					i.tcInLink = lk
+				} else {
+					i.logger.Warn("tcx ingress err: ", err)
 				}
 			}
 			if pOut != nil {
