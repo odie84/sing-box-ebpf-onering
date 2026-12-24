@@ -106,53 +106,33 @@ int xbox_tc_ingress(struct __sk_buff *skb) {
     __u32 ip_hdr_len = ip->ihl * 4;
     if ((void *)ip + ip_hdr_len > data_end) return TC_ACT_OK;
 
-    __u8 proto = ip->protocol;
-    __u32 old_saddr = ip->saddr;
-    __u32 old_daddr = ip->daddr;
-    __u16 sport = 0, dport = 0;
+    struct bpf_sock_tuple tuple = {};
+    tuple.ipv4.saddr = ip->saddr;
+    tuple.ipv4.daddr = bpf_htonl(0x7f000001);
+    tuple.ipv4.dport = bpf_htons((__u16)(*proxy_port));
 
-    if (proto == IPPROTO_TCP) {
+    struct bpf_sock *sk = NULL;
+    if (ip->protocol == IPPROTO_TCP) {
         struct tcphdr *tcp = (void *)ip + ip_hdr_len;
         if ((void *)(tcp + 1) > data_end) return TC_ACT_OK;
-        sport = tcp->source;
-        dport = tcp->dest;
-    } else if (proto == IPPROTO_UDP) {
+        tuple.ipv4.sport = tcp->source;
+        sk = bpf_sk_lookup_tcp(skb, &tuple, sizeof(tuple.ipv4), BPF_F_CURRENT_NETNS, 0);
+    } else if (ip->protocol == IPPROTO_UDP) {
         struct udphdr *udp = (void *)ip + ip_hdr_len;
         if ((void *)(udp + 1) > data_end) return TC_ACT_OK;
-        sport = udp->source;
-        dport = udp->dest;
+        tuple.ipv4.sport = udp->source;
+        sk = bpf_sk_lookup_udp(skb, &tuple, sizeof(tuple.ipv4), BPF_F_CURRENT_NETNS, 0);
     } else {
         return TC_ACT_OK;
     }
 
-    struct flow_key fk = {};
-    fk.src_ip = old_saddr;
-    fk.src_port = sport;
-    fk.proto = proto;
-
-    struct orig_dst od = {};
-    od.dst_ip = old_daddr;
-    od.dst_port = dport;
-    bpf_map_update_elem(&orig_dst_map, &fk, &od, BPF_ANY);
-
-    __u32 new_daddr = bpf_htonl(0x7f000001);
-    __u16 new_dport = bpf_htons((__u16)(*proxy_port));
-
-    __u32 l3_off = sizeof(struct ethhdr);
-    __u32 l4_off = l3_off + ip_hdr_len;
-
-    bpf_skb_store_bytes(skb, l3_off + offsetof(struct iphdr, daddr), &new_daddr, sizeof(new_daddr), 0);
-    bpf_l3_csum_replace(skb, l3_off + offsetof(struct iphdr, check), old_daddr, new_daddr, sizeof(new_daddr));
-
-    if (proto == IPPROTO_TCP) {
-        bpf_skb_store_bytes(skb, l4_off + offsetof(struct tcphdr, dest), &new_dport, sizeof(new_dport), 0);
-        bpf_l4_csum_replace(skb, l4_off + offsetof(struct tcphdr, check), old_daddr, new_daddr, BPF_F_PSEUDO_HDR | sizeof(new_daddr));
-        bpf_l4_csum_replace(skb, l4_off + offsetof(struct tcphdr, check), dport, new_dport, sizeof(new_dport));
-    } else {
-        bpf_skb_store_bytes(skb, l4_off + offsetof(struct udphdr, dest), &new_dport, sizeof(new_dport), 0);
-        bpf_l4_csum_replace(skb, l4_off + offsetof(struct udphdr, check), old_daddr, new_daddr, BPF_F_PSEUDO_HDR | sizeof(new_daddr));
-        bpf_l4_csum_replace(skb, l4_off + offsetof(struct udphdr, check), dport, new_dport, sizeof(new_dport));
+    if (sk) {
+        bpf_sk_assign(skb, sk, 0);
+        bpf_sk_release(sk);
     }
+    return TC_ACT_OK;
+}
+
 
     return TC_ACT_OK;
 }
