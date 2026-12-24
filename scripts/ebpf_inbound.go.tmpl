@@ -197,7 +197,10 @@ func (i *Inbound) lookupOrigDst(src netip.AddrPort, proto uint8) netip.AddrPort 
 	}
 	var od origDst
 	if err := m.Lookup(fk, &od); err != nil {
-		return netip.AddrPort{}
+		fk.SrcPort = 0
+		if err2 := m.Lookup(fk, &od); err2 != nil {
+			return netip.AddrPort{}
+		}
 	}
 	var dstBytes [4]byte
 	binary.NativeEndian.PutUint32(dstBytes[:], od.DstIP)
