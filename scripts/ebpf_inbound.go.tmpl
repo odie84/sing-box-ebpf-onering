@@ -17,10 +17,6 @@ func RegisterInbound(registry *inbound.Registry) {
 	inbound.Register[option.EBPFInboundOptions](registry, TypeEBPF, NewInbound)
 }
 
-func RegisterInbound(registry *inbound.Registry) {
-	inbound.Register[option.EBPFInboundOptions](registry, C.TypeEBPF, NewInbound)
-}
-
 type Inbound struct {
 	inbound.Adapter
 	ctx     context.Context
@@ -34,7 +30,7 @@ type Inbound struct {
 
 func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.EBPFInboundOptions) (adapter.Inbound, error) {
 	return &Inbound{
-		Adapter: inbound.NewAdapter(C.TypeEBPF, tag),
+		Adapter: inbound.NewAdapter(TypeEBPF, tag),
 		ctx:     ctx,
 		router:  router,
 		logger:  logger,
@@ -42,7 +38,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	}, nil
 }
 
-func (i *Inbound) Start(stage adapter.StartStage) error {
+func (i *Inbound) Start(stage adapter.StartStage, _ *adapter.Scope) error {
 	if stage != adapter.StartStateStart {
 		return nil
 	}
