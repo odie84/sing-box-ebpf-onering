@@ -52,7 +52,7 @@ jobs:
             -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_ebpf" \
             -ldflags "-X ${LD_VAR} -s -w -buildid=" \
             -o ../release/sing-box-${{ matrix.suffix }} \
-            ./cmd/sing-box
+            ./cmd/sing-box-ebpf-onering
 
       - name: Upload Binary to GitHub Release
         uses: softprops/action-gh-release@v2
