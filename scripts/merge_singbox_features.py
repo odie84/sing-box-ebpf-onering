@@ -69,7 +69,9 @@ if (sb / "protocol" / "ebpf").exists():
 
 # 3. Inject OneRing v2 from jhopan/singbox-onering
 if (or_repo / "onering.go").exists():
-    shutil.copy2(or_repo / "onering.go", sb / "common" / "tls" / "onering.go")
+    or_code = (or_repo / "onering.go").read_text()
+    or_code = re.sub(r'^package\s+\w+', 'package tls', or_code, count=1)
+    (sb / "common" / "tls" / "onering.go").write_text(or_code)
     for fname, call_pat in [
         ("std_client.go", "tlsConn := tls.Client(conn, c.config)"),
         ("utls_client.go", "tlsConn := utls.UClient(conn, c.config"),
