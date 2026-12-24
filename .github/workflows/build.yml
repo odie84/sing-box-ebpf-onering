@@ -30,8 +30,8 @@ jobs:
 
       - name: Checkout CHIZI-0618/sing-box & OneRing
         run: |
-          git clone --depth 1 https://github.com/CHIZI-0618/sing-box.git sb-upstream
-          git clone --depth 1 https://github.com/jhopan/clash-onering.git onering-kit
+          git clone --depth 1 -b ebpf-inbound https://github.com/CHIZI-0618/sing-box.git sb-upstream
+          git clone --depth 1 https://github.com onering-kit
 
       - name: Merge XHTTP & OneRing v2
         run: |
@@ -40,15 +40,17 @@ jobs:
       - name: Tidy & Build Sing-Box
         working-directory: sb-upstream
         run: |
-          mkdir -p ../release
+         mkdir -p ../release
           go mod tidy
           VERSION=$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?' constant/version.go | head -n1)
           [ -z "$VERSION" ] && VERSION="1.14.11"
           echo "Building Sing-Box Version: $VERSION"
+          LD_VAR="github.com"
+          LD_VAR="${LD_VAR}/sagernet/sing-box/constant.Version=${VERSION}"
           CGO_ENABLED=0 GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} go build \
             -v -trimpath \
             -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_ebpf" \
-            -ldflags "-X github.com{VERSION} -s -w -buildid=" \
+            -ldflags "-X ${LD_VAR} -s -w -buildid=" \
             -o ../release/sing-box-${{ matrix.suffix }} \
             ./cmd/sing-box
 
