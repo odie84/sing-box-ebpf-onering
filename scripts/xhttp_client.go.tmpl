@@ -265,12 +265,19 @@ func (x *xhttpStreamConn) ensureReader() error {
 	})
 	return x.initErr
 }
+
 func (x *xhttpStreamConn) Read(p []byte) (int, error) {
 	if err := x.ensureReader(); err != nil {
 		return 0, err
 	}
 	return x.reader.Read(p)
 }
+
+type xhttpStreamUpConn struct {
+	reader io.ReadCloser
+	writer *io.PipeWriter
+}
+
 func (x *xhttpStreamConn) Write(p []byte) (int, error)          { return x.writer.Write(p) }
 func (x *xhttpStreamConn) Close() error                          { _ = x.writer.Close(); if x.reader != nil { _ = x.reader.Close() }; return nil }
 func (x *xhttpStreamConn) LocalAddr() net.Addr                   { return &net.TCPAddr{} }
