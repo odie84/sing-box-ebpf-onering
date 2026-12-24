@@ -35,11 +35,6 @@ jobs:
 
       - name: Merge XHTTP + OneRing v2
         run: python3 scripts/merge_singbox_features.py
-
-      - name: Compile eBPF C & Merge Features
-        run: |
-          clang -O2 -g -target bpf -D__TARGET_ARCH_${{ matrix.goarch }} -I/usr/include/$(uname -m)-linux-gnu -c scripts/ebpf_prog.c -o scripts/ebpf_prog.o
-          python3 scripts/merge_singbox_features.py
       
       - name: Tidy & Build Sing-Box
         working-directory: sb-upstream
