@@ -40,13 +40,16 @@ jobs:
       - name: Tidy & Build Sing-Box
         working-directory: sb-upstream
         run: |
+          mkdir -p ../release
           go mod tidy
-          VERSION=$(git describe --tags --always 2>/dev/null || echo "1.14-chizi-ebpf")
+          VERSION=$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?' constant/version.go | head -n1)
+          [ -z "$VERSION" ] && VERSION="1.14.11"
+          echo "Building Sing-Box Version: $VERSION"
           CGO_ENABLED=0 GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} go build \
             -v -trimpath \
             -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_ebpf" \
             -ldflags "-X github.com{VERSION} -s -w -buildid=" \
-            -o ../sing-box-${{ matrix.suffix }} \
+            -o ../release/sing-box-${{ matrix.suffix }} \
             ./cmd/sing-box
 
       - name: Upload Binary to GitHub Release
