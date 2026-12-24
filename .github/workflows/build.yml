@@ -33,9 +33,10 @@ jobs:
           git clone --depth 1 https://github.com sb-upstream
           git clone --depth 1 https://github.com onering-kit
 
-      - name: Merge XHTTP + OneRing v2
-        run: python3 scripts/merge_singbox_features.py
-      
+      - name: Merge XHTTP & OneRing v2
+        run: |
+          python3 scripts/merge_singbox_features.py
+
       - name: Tidy & Build Sing-Box
         working-directory: sb-upstream
         run: |
