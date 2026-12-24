@@ -149,7 +149,6 @@ ebpf_imports = (
     '\t"syscall"\n\n'
     f'\t"{GH_SB}/adapter"\n'
     f'\t"{GH_SB}/adapter/inbound"\n'
-    f'\tC "{GH_SB}/constant"\n'
     f'\t"{GH_SB}/log"\n'
     f'\t"{GH_SB}/option"\n'
     f'\tM "{GH_SG}/common/metadata"\n'
