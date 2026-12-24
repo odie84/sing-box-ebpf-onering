@@ -117,7 +117,7 @@ func (i *Inbound) acceptTCP() {
 			src := c.RemoteAddr().(*net.TCPAddr).AddrPort()
 			meta := adapter.InboundContext{
 				Inbound:     i.Tag(),
-				InboundType: C.TypeEBPF,
+				InboundType: TypeEBPF,
 				Network:     N.NetworkTCP,
 				Source:      M.SocksaddrFromNetIP(src),
 				Destination: M.SocksaddrFromNetIP(dst),
