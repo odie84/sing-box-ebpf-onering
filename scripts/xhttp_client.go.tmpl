@@ -260,14 +260,12 @@ func (x *xhttpStreamConn) ensureReader() error {
 	})
 	return x.initErr
 }
-
 func (x *xhttpStreamConn) Read(p []byte) (int, error) {
 	if err := x.ensureReader(); err != nil {
 		return 0, err
 	}
 	return x.reader.Read(p)
 }
-
 func (x *xhttpStreamConn) Write(p []byte) (int, error)          { return x.writer.Write(p) }
 func (x *xhttpStreamConn) Close() error                          { _ = x.writer.Close(); if x.reader != nil { _ = x.reader.Close() }; return nil }
 func (x *xhttpStreamConn) LocalAddr() net.Addr                   { return &net.TCPAddr{} }
@@ -283,12 +281,13 @@ type xhttpStreamUpConn struct {
 	writer *io.PipeWriter
 }
 
-func (x *xhttpStreamConn) Write(p []byte) (int, error)          { return x.writer.Write(p) }
-func (x *xhttpStreamConn) Close() error                          { _ = x.writer.Close(); if x.reader != nil { _ = x.reader.Close() }; return nil }
-func (x *xhttpStreamConn) LocalAddr() net.Addr                   { return &net.TCPAddr{} }
-func (x *xhttpStreamConn) RemoteAddr() net.Addr                  { return &net.TCPAddr{} }
-func (x *xhttpStreamConn) SetDeadline(_ time.Time) error         { return nil }
-func (x *xhttpStreamConn) SetReadDeadline(_ time.Time) error     { return nil }
-func (x *xhttpStreamConn) SetWriteDeadline(_ time.Time) error    { return nil }
-func (x *xhttpStreamConn) ReadBuffer(buffer *buf.Buffer) error   { _, err := buffer.ReadOnceFrom(x); return err }
-func (x *xhttpStreamConn) WriteBuffer(buffer *buf.Buffer) error  { defer buffer.Release(); return common.Error(x.Write(buffer.Bytes())) }
+func (x *xhttpStreamUpConn) Read(p []byte) (int, error)         { return x.reader.Read(p) }
+func (x *xhttpStreamUpConn) Write(p []byte) (int, error)        { return x.writer.Write(p) }
+func (x *xhttpStreamUpConn) Close() error                       { _ = x.writer.Close(); return x.reader.Close() }
+func (x *xhttpStreamUpConn) LocalAddr() net.Addr                  { return &net.TCPAddr{} }
+func (x *xhttpStreamUpConn) RemoteAddr() net.Addr                 { return &net.TCPAddr{} }
+func (x *xhttpStreamUpConn) SetDeadline(_ time.Time) error        { return nil }
+func (x *xhttpStreamUpConn) SetReadDeadline(_ time.Time) error    { return nil }
+func (x *xhttpStreamUpConn) SetWriteDeadline(_ time.Time) error   { return nil }
+func (x *xhttpStreamUpConn) ReadBuffer(buffer *buf.Buffer) error  { _, err := buffer.ReadOnceFrom(x); return err }
+func (x *xhttpStreamUpConn) WriteBuffer(buffer *buf.Buffer) error { defer buffer.Release(); return common.Error(x.Write(buffer.Bytes())) }
