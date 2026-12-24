@@ -5,7 +5,6 @@ or_repo = pathlib.Path("onering-kit")
 
 GH_SB = "github.com" + "/sagernet/sing-box"
 GH_SG = "github.com" + "/sagernet/sing"
-GH_CILIUM = "github.com" + "/cilium/ebpf"
 
 # 1. Inject XHTTP transport (transport/v2rayxhttp)
 xhttp_dir = sb / "transport" / "v2rayxhttp"
@@ -64,78 +63,9 @@ if "v2rayxhttp" not in t:
     t = t.replace('case C.V2RayTransportTypeHTTPUpgrade:\n\t\treturn v2rayhttpupgrade.NewClient(ctx, dialer, serverAddr, options.HTTPUpgradeOptions, tlsConfig)', 'case C.V2RayTransportTypeHTTPUpgrade:\n\t\treturn v2rayhttpupgrade.NewClient(ctx, dialer, serverAddr, options.HTTPUpgradeOptions, tlsConfig)\n\tcase C.V2RayTransportTypeXHTTP:\n\t\treturn v2rayxhttp.NewClient(ctx, dialer, serverAddr, options.XHTTPOptions, tlsConfig)')
     tr_v2.write_text(t)
 
-# 2. Inject Pure eBPF Inbound (option/ebpf.go + protocol/ebpf + include)
-ebpf_opt = sb / "option" / "ebpf.go"
-ebpf_opt.write_text(f'''package option
-
-import "{GH_SG}/common/json/badoption"
-
-type EBPFInboundOptions struct {{
-\tNetwork badoption.Listable[string] `json:"network,omitempty"`
-\tLocal   EBPFLocalOptions           `json:"local,omitempty"`
-\tShared  EBPFSharedOptions          `json:"shared,omitempty"`
-}}
-
-type EBPFLocalOptions struct {{
-\tEnabled              bool   `json:"enabled,omitempty"`
-\tDataPlane            string `json:"data_plane,omitempty"`
-\tDNSMode              string `json:"dns_mode,omitempty"`
-\tIPv6                 bool   `json:"ipv6,omitempty"`
-\tBypassPrivateAddress bool   `json:"bypass_private_address,omitempty"`
-}}
-
-type EBPFSharedOptions struct {{
-\tEnabled              bool                       `json:"enabled,omitempty"`
-\tDataPlane            string                     `json:"data_plane,omitempty"`
-\tDNSMode              string                     `json:"dns_mode,omitempty"`
-\tInterface            badoption.Listable[string] `json:"interface,omitempty"`
-\tIPv6                 bool                       `json:"ipv6,omitempty"`
-\tBypassPrivateAddress bool                       `json:"bypass_private_address,omitempty"`
-}}
-''')
-
-ebpf_dir = sb / "protocol" / "ebpf"
-ebpf_dir.mkdir(parents=True, exist_ok=True)
-if pathlib.Path("scripts/ebpf_prog.o").exists():
-    shutil.copy2("scripts/ebpf_prog.o", ebpf_dir / "ebpf_prog.o")
-
-ebpf_tmpl = pathlib.Path("scripts/ebpf_inbound.go.tmpl").read_text()
-ebpf_imports = (
-    'import (\n'
-    '\t"bytes"\n'
-    '\t"context"\n'
-    '\t_ "embed"\n'
-    '\t"encoding/binary"\n'
-    '\t"net"\n'
-    '\t"net/netip"\n'
-    '\t"os"\n'
-    '\t"os/exec"\n'
-    '\t"strconv"\n'
-    '\t"syscall"\n'
-    '\t"time"\n'
-    '\t"unsafe"\n\n'
-    f'\tciliumebpf "{GH_CILIUM}"\n'
-    f'\t"{GH_CILIUM}/link"\n'
-    f'\t"{GH_SB}/adapter"\n'
-    f'\t"{GH_SB}/adapter/inbound"\n'
-    f'\t"{GH_SB}/log"\n'
-    f'\t"{GH_SB}/option"\n'
-    f'\t"{GH_SG}/common/buf"\n'
-    f'\tM "{GH_SG}/common/metadata"\n'
-    f'\tN "{GH_SG}/common/network"\n'
-    ')'
-)
-(ebpf_dir / "inbound.go").write_text(re.sub(r'import\s*\([\s\S]*?\)', ebpf_imports, ebpf_tmpl, count=1))
-
-inc_dir = sb / "include"
-for f in sorted(inc_dir.glob("*.go")):
-    ii = f.read_text()
-    if "protocol/tun" in ii and "tun.RegisterInbound" in ii:
-        if "protocol/ebpf" not in ii:
-            ii = ii.replace(f'"{GH_SB}/protocol/tun"', f'"{GH_SB}/protocol/tun"\n\t"{GH_SB}/protocol/ebpf"')
-            ii = ii.replace('tun.RegisterInbound(registry)', 'tun.RegisterInbound(registry)\n\tebpf.RegisterInbound(registry)')
-            f.write_text(ii)
-        break
+# 2. Preserve native CHIZI-0618/sing-box protocol/ebpf
+if (sb / "protocol" / "ebpf").exists():
+    print("Native CHIZI-0618 protocol/ebpf detected, keeping intact.")
 
 # 3. Inject OneRing v2 from jhopan/singbox-onering
 if (or_repo / "onering.go").exists():
@@ -160,4 +90,4 @@ if (or_repo / "onering.go").exists():
                 )
                 fpath.write_text(txt.replace(call_pat, hook, 1))
 
-print("Successfully merged XHTTP + Pure eBPF + OneRing v2!")
+print("Successfully merged XHTTP + OneRing v2 onto CHIZI-0618/sing-box!")
