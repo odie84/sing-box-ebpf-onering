@@ -122,12 +122,13 @@ func (i *Inbound) attachEBPF() error {
 		}
 	}
 
-	if i.options.Shared.Enabled {
+		if i.options.Shared.Enabled {
 		pIn := coll.Programs["xbox_tc_ingress"]
 		pOut := coll.Programs["xbox_tc_egress"]
 		for _, ifaceName := range i.options.Shared.Interface {
+			_ = exec.Command("tc", "qdisc", "del", "dev", ifaceName, "clsact").Run()
 			_ = exec.Command("sysctl", "-w", "net.ipv4.conf."+ifaceName+".rp_filter=0").Run()
-			if i, err := net.InterfaceByName(ifaceName)
+			ifi, err := net.InterfaceByName(ifaceName)
 			if err != nil {
 				continue
 			}
@@ -149,6 +150,8 @@ func (i *Inbound) attachEBPF() error {
 					Attach:    ciliumebpf.AttachTCXEgress,
 				}); err == nil {
 					i.tcOutLink = lk
+				} else {
+					i.logger.Warn("tcx egress err: ", err)
 				}
 			}
 		}
