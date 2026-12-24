@@ -17,10 +17,6 @@ proper_imports = (
     '\t"bytes"\n'
     '\t"context"\n'
     '\t"crypto/rand"\n'
-    '\t"strings"\n'
-    '\t"sync"\n'
-    '\t"sync/atomic"\n'
-    '\t"time"\n\n'
     '\tstdlibtls "crypto/tls"\n'
     '\t"encoding/hex"\n'
     '\t"fmt"\n'
@@ -29,6 +25,7 @@ proper_imports = (
     '\t"net/http"\n'
     '\t"strings"\n'
     '\t"sync"\n'
+    '\t"sync/atomic"\n'
     '\t"time"\n\n'
     f'\t"{GH_SB}/adapter"\n'
     f'\t"{GH_SB}/common/tls"\n'
@@ -40,6 +37,7 @@ proper_imports = (
     '\t"golang.org/x/net/http2"\n'
     ')'
 )
+
 client_code = re.sub(r'import\s*\([\s\S]*?\)', proper_imports, tmpl, count=1)
 (xhttp_dir / "client.go").write_text(client_code)
 
