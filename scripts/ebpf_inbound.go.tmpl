@@ -115,17 +115,18 @@ func (i *Inbound) attachEBPF() error {
 		}
 	}
 
-	if i.options.Shared.Enabled {
+		if i.options.Shared.Enabled {
 		_ = exec.Command("modprobe", "sch_ingress").Run()
 		_ = exec.Command("modprobe", "cls_bpf").Run()
+		_ = exec.Command("mount", "-t", "bpf", "bpffs", "/sys/fs/bpf").Run()
 		_ = exec.Command("mkdir", "-p", "/sys/fs/bpf/xbox").Run()
 		_ = exec.Command("rm", "-f", "/sys/fs/bpf/xbox/tc_ingress").Run()
 		if prog := coll.Programs["xbox_tc_ingress"]; prog != nil {
 			if err := prog.Pin("/sys/fs/bpf/xbox/tc_ingress"); err == nil {
 				for _, iface := range i.options.Shared.Interface {
-					_ = exec.Command("tc", "qdisc", "del", "dev", iface, "clsact").Run()
-					_ = exec.Command("tc", "qdisc", "add", "dev", iface, "clsact").Run()
-					_ = exec.Command("tc", "filter", "add", "dev", iface, "ingress", "bpf", "da", "pinned", "/sys/fs/bpf/xbox/tc_ingress").Run()
+					_ = exec.Command("tc", "qdisc", "replace", "dev", iface, "clsact").Run()
+					_ = exec.Command("tc", "filter", "del", "dev", iface, "ingress").Run()
+					_ = exec.Command("tc", "filter", "add", "dev", iface, "ingress", "protocol", "all", "bpf", "da", "pinned", "/sys/fs/bpf/xbox/tc_ingress").Run()
 				}
 			}
 		}
