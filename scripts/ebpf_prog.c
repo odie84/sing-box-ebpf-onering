@@ -79,7 +79,7 @@ int xbox_cgroup_connect4(struct bpf_sock_addr *ctx) {
     return 1;
 }
 
-SEC("classifier")
+SEC("tc")
 int xbox_tc_egress(struct __sk_buff *skb) {
     void *data_end = (void *)(long)skb->data_end;
     void *data = (void *)(long)skb->data;
