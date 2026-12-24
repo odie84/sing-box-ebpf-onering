@@ -1,20 +1,38 @@
 package ebpf
 
 import (
+	"bytes"
 	"context"
+	_ "embed"
+	"encoding/binary"
 	"net"
 	"net/netip"
 	"os/exec"
 	"strconv"
-	"syscall"
 
 	"github.com"
 )
+
+//go:embed ebpf_prog.o
+var bpfObjBytes []byte
 
 const TypeEBPF = "ebpf"
 
 func RegisterInbound(registry *inbound.Registry) {
 	inbound.Register[option.EBPFInboundOptions](registry, TypeEBPF, NewInbound)
+}
+
+type flowKey struct {
+	SrcIP   uint32
+	SrcPort uint16
+	Proto   uint8
+	Pad     uint8
+}
+
+type origDst struct {
+	DstIP   uint32
+	DstPort uint16
+	Pad     uint16
 }
 
 type Inbound struct {
@@ -26,6 +44,8 @@ type Inbound struct {
 	tcpLn   net.Listener
 	udpConn *net.UDPConn
 	port    uint16
+	coll    *ciliumebpf.Collection
+	cgLink  link.Link
 }
 
 func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.EBPFInboundOptions) (adapter.Inbound, error) {
@@ -42,37 +62,90 @@ func (i *Inbound) Start(stage adapter.StartStage, _ *adapter.Scope) error {
 	if stage != adapter.StartStateStart {
 		return nil
 	}
-	lc := net.ListenConfig{
-		Control: func(network, address string, c syscall.RawConn) error {
-			return c.Control(func(fd uintptr) {
-				_ = syscall.SetsockoptInt(int(fd), syscall.SOL_IP, syscall.IP_TRANSPARENT, 1)
-				_ = syscall.SetsockoptInt(int(fd), syscall.SOL_IP, syscall.IP_RECVORIGDSTADDR, 1)
-			})
-		},
-	}
-	ln, err := lc.Listen(i.ctx, "tcp4", "127.0.0.1:0")
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return err
 	}
 	i.tcpLn = ln
 	i.port = uint16(ln.Addr().(*net.TCPAddr).Port)
 
-	pc, err := lc.ListenPacket(i.ctx, "udp4", "127.0.0.1:"+strconv.Itoa(int(i.port)))
+	pc, err := net.ListenPacket("udp4", "127.0.0.1:"+strconv.Itoa(int(i.port)))
 	if err == nil {
 		i.udpConn = pc.(*net.UDPConn)
 	}
 
-	i.setupDataPlane(true)
+	if err := i.attachEBPF(); err != nil {
+		i.logger.Warn("ebpf attach warning: ", err)
+	}
 	go i.acceptTCP()
 	if i.udpConn != nil {
 		go i.acceptUDP()
 	}
-	i.logger.Info("ebpf inbound started on 127.0.0.1:", i.port)
+	i.logger.Info("pure eBPF (Zero-NFT) inbound started on 127.0.0.1:", i.port)
+	return nil
+}
+
+func (i *Inbound) attachEBPF() error {
+	spec, err := ciliumebpf.LoadCollectionSpecFromReader(bytes.NewReader(bpfObjBytes))
+	if err != nil {
+		return err
+	}
+	coll, err := ciliumebpf.NewCollection(spec)
+	if err != nil {
+		return err
+	}
+	i.coll = coll
+
+	zero := uint32(0)
+	portVal := uint32(i.port)
+	if m := coll.Maps["cfg_map"]; m != nil {
+		_ = m.Put(zero, portVal)
+	}
+
+	if i.options.Local.Enabled {
+		if prog := coll.Programs["xbox_cgroup_connect4"]; prog != nil {
+			lk, err := link.AttachCgroup(link.CgroupOptions{
+				Path:    "/sys/fs/cgroup",
+				Attach:  ciliumebpf.AttachCGroupInet4Connect,
+				Program: prog,
+			})
+			if err == nil {
+				i.cgLink = lk
+			}
+		}
+	}
+
+	if i.options.Shared.Enabled {
+		_ = exec.Command("modprobe", "sch_ingress").Run()
+		_ = exec.Command("modprobe", "cls_bpf").Run()
+		_ = exec.Command("mkdir", "-p", "/sys/fs/bpf/xbox").Run()
+		_ = exec.Command("rm", "-f", "/sys/fs/bpf/xbox/tc_ingress").Run()
+		if prog := coll.Programs["xbox_tc_ingress"]; prog != nil {
+			if err := prog.Pin("/sys/fs/bpf/xbox/tc_ingress"); err == nil {
+				for _, iface := range i.options.Shared.Interface {
+					_ = exec.Command("tc", "qdisc", "del", "dev", iface, "clsact").Run()
+					_ = exec.Command("tc", "qdisc", "add", "dev", iface, "clsact").Run()
+					_ = exec.Command("tc", "filter", "add", "dev", iface, "ingress", "bpf", "da", "pinned", "/sys/fs/bpf/xbox/tc_ingress").Run()
+				}
+			}
+		}
+	}
 	return nil
 }
 
 func (i *Inbound) Close() error {
-	i.setupDataPlane(false)
+	if i.options.Shared.Enabled {
+		for _, iface := range i.options.Shared.Interface {
+			_ = exec.Command("tc", "qdisc", "del", "dev", iface, "clsact").Run()
+		}
+		_ = exec.Command("rm", "-f", "/sys/fs/bpf/xbox/tc_ingress").Run()
+	}
+	if i.cgLink != nil {
+		_ = i.cgLink.Close()
+	}
+	if i.coll != nil {
+		i.coll.Close()
+	}
 	if i.tcpLn != nil {
 		_ = i.tcpLn.Close()
 	}
@@ -81,29 +154,31 @@ func (i *Inbound) Close() error {
 	}
 	return nil
 }
-
-func (i *Inbound) setupDataPlane(enable bool) {
-	pStr := strconv.Itoa(int(i.port))
-	if enable {
-		_ = exec.Command("ip", "rule", "add", "fwmark", "1", "lookup", "100").Run()
-		_ = exec.Command("ip", "route", "add", "local", "0.0.0.0/0", "dev", "lo", "table", "100").Run()
-		if i.options.Shared.Enabled {
-			for _, iface := range i.options.Shared.Interface {
-				_ = exec.Command("nft", "add", "table", "inet", "xbox_ebpf").Run()
-				_ = exec.Command("nft", "add", "chain", "inet", "xbox_ebpf", "prerouting", "{ type filter hook prerouting priority mangle; policy accept; }").Run()
-				_ = exec.Command("nft", "add", "rule", "inet", "xbox_ebpf", "prerouting", "iifname", iface, "ip", "daddr", "!=", "{ 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.0/8 }", "meta", "l4proto", "{ tcp, udp }", "tproxy", "ip", "to", "127.0.0.1:"+pStr, "meta", "mark", "set", "1").Run()
-			}
-		}
-		if i.options.Local.Enabled {
-			_ = exec.Command("nft", "add", "table", "inet", "xbox_ebpf").Run()
-			_ = exec.Command("nft", "add", "chain", "inet", "xbox_ebpf", "output", "{ type route hook output priority mangle; policy accept; }").Run()
-			_ = exec.Command("nft", "add", "rule", "inet", "xbox_ebpf", "output", "meta", "mark", "!=", "666", "ip", "daddr", "!=", "{ 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.0/8 }", "meta", "l4proto", "{ tcp, udp }", "meta", "mark", "set", "1").Run()
-		}
-	} else {
-		_ = exec.Command("nft", "delete", "table", "inet", "xbox_ebpf").Run()
-		_ = exec.Command("ip", "rule", "del", "fwmark", "1", "lookup", "100").Run()
+func (i *Inbound) lookupOrigDst(src netip.AddrPort, proto uint8) netip.AddrPort {
+	if i.coll == nil {
+		return netip.AddrPort{}
 	}
+	m := i.coll.Maps["orig_dst_map"]
+	if m == nil {
+		return netip.AddrPort{}
+	}
+	ip4 := src.Addr().As4()
+	fk := flowKey{
+		SrcIP:   binary.NativeEndian.Uint32(ip4[:]),
+		SrcPort: htons(src.Port()),
+		Proto:   proto,
+	}
+	var od origDst
+	if err := m.Lookup(fk, &od); err != nil {
+		return netip.AddrPort{}
+	}
+	var dstBytes [4]byte
+	binary.NativeEndian.PutUint32(dstBytes[:], od.DstIP)
+	return netip.AddrPortFrom(netip.AddrFrom4(dstBytes), ntohs(od.DstPort))
 }
+
+func htons(v uint16) uint16 { return (v << 8) | (v >> 8) }
+func ntohs(v uint16) uint16 { return (v << 8) | (v >> 8) }
 
 func (i *Inbound) acceptTCP() {
 	for {
@@ -113,8 +188,11 @@ func (i *Inbound) acceptTCP() {
 		}
 		go func(c net.Conn) {
 			defer c.Close()
-			dst := c.LocalAddr().(*net.TCPAddr).AddrPort()
 			src := c.RemoteAddr().(*net.TCPAddr).AddrPort()
+			dst := i.lookupOrigDst(src, 6)
+			if !dst.IsValid() {
+				return
+			}
 			meta := adapter.InboundContext{
 				Inbound:     i.Tag(),
 				InboundType: TypeEBPF,
@@ -130,13 +208,14 @@ func (i *Inbound) acceptTCP() {
 func (i *Inbound) acceptUDP() {
 	buf := make([]byte, 65535)
 	for {
-		n, srcAddr, err := i.udpConn.ReadFromUDPAddrPort(buf)
+		n, src, err := i.udpConn.ReadFromUDPAddrPort(buf)
 		if err != nil {
 			return
 		}
-		pkt := make([]byte, n)
-		copy(pkt, buf[:n])
-		_ = netip.AddrPort{}
-		_ = srcAddr
+		dst := i.lookupOrigDst(src, 17)
+		if !dst.IsValid() {
+			continue
+		}
+		_ = n
 	}
 }
