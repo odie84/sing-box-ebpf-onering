@@ -12,29 +12,26 @@ xhttp_dir = sb / "transport" / "v2rayxhttp"
 xhttp_dir.mkdir(parents=True, exist_ok=True)
 
 tmpl = pathlib.Path("scripts/xhttp_client.go.tmpl").read_text()
-proper_imports = (
+ebpf_imports = (
     'import (\n'
     '\t"bytes"\n'
     '\t"context"\n'
-    '\t"crypto/rand"\n'
-    '\tstdlibtls "crypto/tls"\n'
-    '\t"encoding/hex"\n'
-    '\t"fmt"\n'
-    '\t"io"\n'
+    '\t_ "embed"\n'
+    '\t"encoding/binary"\n'
     '\t"net"\n'
-    '\t"net/http"\n'
-    '\t"strings"\n'
-    '\t"sync"\n'
-    '\t"sync/atomic"\n'
+    '\t"net/netip"\n'
+    '\t"os/exec"\n'
+    '\t"strconv"\n'
     '\t"time"\n\n'
+    f'\tciliumebpf "{GH_CILIUM}"\n'
+    f'\t"{GH_CILIUM}/link"\n'
     f'\t"{GH_SB}/adapter"\n'
-    f'\t"{GH_SB}/common/tls"\n'
+    f'\t"{GH_SB}/adapter/inbound"\n'
+    f'\t"{GH_SB}/log"\n'
     f'\t"{GH_SB}/option"\n'
-    f'\t"{GH_SG}/common"\n'
     f'\t"{GH_SG}/common/buf"\n'
     f'\tM "{GH_SG}/common/metadata"\n'
     f'\tN "{GH_SG}/common/network"\n'
-    '\t"golang.org/x/net/http2"\n'
     ')'
 )
 
