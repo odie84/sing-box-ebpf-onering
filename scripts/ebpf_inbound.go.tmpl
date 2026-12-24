@@ -37,15 +37,17 @@ type origDst struct {
 
 type Inbound struct {
 	inbound.Adapter
-	ctx     context.Context
-	router  adapter.ConnectionRouterEx
-	logger  log.ContextLogger
-	options option.EBPFInboundOptions
-	tcpLn   net.Listener
-	udpConn *net.UDPConn
-	port    uint16
-	coll    *ciliumebpf.Collection
-	cgLink  link.Link
+	ctx       context.Context
+	router    adapter.ConnectionRouterEx
+	logger    log.ContextLogger
+	options   option.EBPFInboundOptions
+	tcpLn     net.Listener
+	udpConn   *net.UDPConn
+	port      uint16
+	coll      *ciliumebpf.Collection
+	cgLink    link.Link
+	tcInLink  link.Link
+	tcOutLink link.Link
 }
 
 func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.EBPFInboundOptions) (adapter.Inbound, error) {
@@ -121,36 +123,42 @@ func (i *Inbound) attachEBPF() error {
 	}
 
 	if i.options.Shared.Enabled {
-		_ = exec.Command("modprobe", "sch_ingress").Run()
-		_ = exec.Command("modprobe", "cls_bpf").Run()
-		_ = exec.Command("mount", "-t", "bpf", "bpffs", "/sys/fs/bpf").Run()
-		_ = exec.Command("mkdir", "-p", "/sys/fs/bpf/xbox").Run()
-		_ = exec.Command("rm", "-f", "/sys/fs/bpf/xbox/tc_ingress", "/sys/fs/bpf/xbox/tc_egress").Run()
-
 		pIn := coll.Programs["xbox_tc_ingress"]
 		pOut := coll.Programs["xbox_tc_egress"]
-		if pIn != nil && pOut != nil {
-			if pIn.Pin("/sys/fs/bpf/xbox/tc_ingress") == nil && pOut.Pin("/sys/fs/bpf/xbox/tc_egress") == nil {
-				for _, iface := range i.options.Shared.Interface {
-					_ = exec.Command("sysctl", "-w", "net.ipv4.conf."+iface+".rp_filter=0").Run()
-					_ = exec.Command("tc", "qdisc", "replace", "dev", iface, "clsact").Run()
-					_ = exec.Command("tc", "filter", "del", "dev", iface, "ingress").Run()
-					_ = exec.Command("tc", "filter", "del", "dev", iface, "egress").Run()
-					_ = exec.Command("tc", "filter", "add", "dev", iface, "ingress", "protocol", "all", "bpf", "da", "pinned", "/sys/fs/bpf/xbox/tc_ingress").Run()
-					_ = exec.Command("tc", "filter", "add", "dev", iface, "egress", "protocol", "all", "bpf", "da", "pinned", "/sys/fs/bpf/xbox/tc_egress").Run()
+		for _, ifaceName := range i.options.Shared.Interface {
+			_ = exec.Command("sysctl", "-w", "net.ipv4.conf."+ifaceName+".rp_filter=0").Run()
+			ifi, err := net.InterfaceByName(ifaceName)
+			if err != nil {
+				continue
+			}
+			if pIn != nil {
+				if lk, err := link.AttachTCX(link.TCXOptions{
+					Interface: ifi.Index,
+					Program:   pIn,
+					Attach:    ciliumebpf.AttachTCXIngress,
+				}); err == nil {
+					i.tcInLink = lk
+				}
+			}
+			if pOut != nil {
+				if lk, err := link.AttachTCX(link.TCXOptions{
+					Interface: ifi.Index,
+					Program:   pOut,
+					Attach:    ciliumebpf.AttachTCXEgress,
+				}); err == nil {
+					i.tcOutLink = lk
 				}
 			}
 		}
 	}
-	return nil
 }
 
 func (i *Inbound) Close() error {
-	if i.options.Shared.Enabled {
-		for _, iface := range i.options.Shared.Interface {
-			_ = exec.Command("tc", "qdisc", "del", "dev", iface, "clsact").Run()
-		}
-		_ = exec.Command("rm", "-f", "/sys/fs/bpf/xbox/tc_ingress", "/sys/fs/bpf/xbox/tc_egress").Run()
+	if i.tcInLink != nil {
+		_ = i.tcInLink.Close()
+	}
+	if i.tcOutLink != nil {
+		_ = i.tcOutLink.Close()
 	}
 	if i.cgLink != nil {
 		_ = i.cgLink.Close()
