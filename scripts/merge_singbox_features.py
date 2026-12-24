@@ -140,15 +140,23 @@ if c_proxy.exists():
 
 ebpf_dir = sb / "protocol" / "ebpf"
 ebpf_dir.mkdir(parents=True, exist_ok=True)
+if pathlib.Path("scripts/ebpf_prog.o").exists():
+    shutil.copy2("scripts/ebpf_prog.o", ebpf_dir / "ebpf_prog.o")
+
 ebpf_tmpl = pathlib.Path("scripts/ebpf_inbound.go.tmpl").read_text()
+GH_CILIUM = "github.com" + "/cilium/ebpf"
 ebpf_imports = (
     'import (\n'
+    '\t"bytes"\n'
     '\t"context"\n'
+    '\t_ "embed"\n'
+    '\t"encoding/binary"\n'
     '\t"net"\n'
     '\t"net/netip"\n'
     '\t"os/exec"\n'
-    '\t"strconv"\n'
-    '\t"syscall"\n\n'
+    '\t"strconv"\n\n'
+    f'\tciliumebpf "{GH_CILIUM}"\n'
+    f'\t"{GH_CILIUM}/link"\n'
     f'\t"{GH_SB}/adapter"\n'
     f'\t"{GH_SB}/adapter/inbound"\n'
     f'\t"{GH_SB}/log"\n'
