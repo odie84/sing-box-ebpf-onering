@@ -46,12 +46,14 @@ static __always_inline int is_private_ipv4(__u32 ip_be) {
     return 0;
 }
 
+#ifndef AF_INET
+#define AF_INET 2
+#endif
+
 SEC("cgroup/connect4")
 int xbox_cgroup_connect4(struct bpf_sock_addr *ctx) {
     if (ctx->protocol != IPPROTO_TCP) return 1;
-    if (ctx->msg_src_ip4 == 0 && bpf_get_socket_uid(ctx) == 0) {
-        // Lewati jika socket memiliki routing_mark Sing-box (666 = 0x29a)
-    }
+    if (ctx->sk && ctx->sk->mark == 0x29a) return 1;
     __u32 zero = 0;
     __u32 *proxy_port = bpf_map_lookup_elem(&cfg_map, &zero);
     if (!proxy_port || *proxy_port == 0) return 1;
