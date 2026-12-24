@@ -7,8 +7,12 @@ import (
 	"encoding/binary"
 	"net"
 	"net/netip"
+	"os"
 	"os/exec"
 	"strconv"
+	"syscall"
+	"time"
+	"unsafe"
 
 	"github.com"
 )
@@ -47,7 +51,6 @@ type Inbound struct {
 	coll      *ciliumebpf.Collection
 	cgLink    link.Link
 	tcInLink  link.Link
-	tcOutLink link.Link
 }
 
 func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.EBPFInboundOptions) (adapter.Inbound, error) {
@@ -64,14 +67,22 @@ func (i *Inbound) Start(stage adapter.StartStage, _ *adapter.Scope) error {
 	if stage != adapter.StartStateStart {
 		return nil
 	}
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	lc := net.ListenConfig{
+		Control: func(network, address string, c syscall.RawConn) error {
+			return c.Control(func(fd uintptr) {
+				_ = syscall.SetsockoptInt(int(fd), syscall.SOL_IP, syscall.IP_TRANSPARENT, 1)
+				_ = syscall.SetsockoptInt(int(fd), syscall.SOL_IP, syscall.IP_RECVORIGDSTADDR, 1)
+			})
+		},
+	}
+	ln, err := lc.Listen(i.ctx, "tcp4", "127.0.0.1:0")
 	if err != nil {
 		return err
 	}
 	i.tcpLn = ln
 	i.port = uint16(ln.Addr().(*net.TCPAddr).Port)
 
-	pc, err := net.ListenPacket("udp4", "127.0.0.1:"+strconv.Itoa(int(i.port)))
+	pc, err := lc.ListenPacket(i.ctx, "udp4", "127.0.0.1:"+strconv.Itoa(int(i.port)))
 	if err == nil {
 		i.udpConn = pc.(*net.UDPConn)
 	}
@@ -83,7 +94,7 @@ func (i *Inbound) Start(stage adapter.StartStage, _ *adapter.Scope) error {
 	if i.udpConn != nil {
 		go i.acceptUDP()
 	}
-	i.logger.Info("pure eBPF (Zero-NFT) inbound started on 127.0.0.1:", i.port)
+	i.logger.Info("pure eBPF (bpf_sk_assign Zero-NFT) inbound started on 127.0.0.1:", i.port)
 	return nil
 }
 
@@ -98,17 +109,10 @@ func (i *Inbound) attachEBPF() error {
 	}
 	i.coll = coll
 
-	zero := uint32(0)
-	portVal := uint32(i.port)
 	if m := coll.Maps["cfg_map"]; m != nil {
-		_ = m.Put(zero, portVal)
+		_ = m.Put(uint32(0), uint32(i.port))
 		_ = m.Put(uint32(1), uint32(os.Getpid()))
 	}
-
-	_ = exec.Command("sysctl", "-w", "net.ipv4.conf.all.route_localnet=1").Run()
-	_ = exec.Command("sysctl", "-w", "net.ipv4.conf.all.accept_local=1").Run()
-	_ = exec.Command("sysctl", "-w", "net.ipv4.conf.lo.accept_local=1").Run()
-	_ = exec.Command("sysctl", "-w", "net.ipv4.conf.all.rp_filter=0").Run()
 
 	if i.options.Local.Enabled {
 		if prog := coll.Programs["xbox_cgroup_connect4"]; prog != nil {
@@ -123,12 +127,10 @@ func (i *Inbound) attachEBPF() error {
 		}
 	}
 
-		if i.options.Shared.Enabled {
+	if i.options.Shared.Enabled {
 		pIn := coll.Programs["xbox_tc_ingress"]
-		pOut := coll.Programs["xbox_tc_egress"]
 		for _, ifaceName := range i.options.Shared.Interface {
 			_ = exec.Command("tc", "qdisc", "del", "dev", ifaceName, "clsact").Run()
-			_ = exec.Command("sysctl", "-w", "net.ipv4.conf."+ifaceName+".rp_filter=0").Run()
 			ifi, err := net.InterfaceByName(ifaceName)
 			if err != nil {
 				continue
@@ -144,17 +146,6 @@ func (i *Inbound) attachEBPF() error {
 					i.logger.Warn("tcx ingress err: ", err)
 				}
 			}
-			if pOut != nil {
-				if lk, err := link.AttachTCX(link.TCXOptions{
-					Interface: ifi.Index,
-					Program:   pOut,
-					Attach:    ciliumebpf.AttachTCXEgress,
-				}); err == nil {
-					i.tcOutLink = lk
-				} else {
-					i.logger.Warn("tcx egress err: ", err)
-				}
-			}
 		}
 	}
 	return nil
@@ -163,9 +154,6 @@ func (i *Inbound) attachEBPF() error {
 func (i *Inbound) Close() error {
 	if i.tcInLink != nil {
 		_ = i.tcInLink.Close()
-	}
-	if i.tcOutLink != nil {
-		_ = i.tcOutLink.Close()
 	}
 	if i.cgLink != nil {
 		_ = i.cgLink.Close()
@@ -181,7 +169,6 @@ func (i *Inbound) Close() error {
 	}
 	return nil
 }
-
 func (i *Inbound) lookupOrigDst(src netip.AddrPort, proto uint8) netip.AddrPort {
 	if i.coll == nil {
 		return netip.AddrPort{}
@@ -200,7 +187,11 @@ func (i *Inbound) lookupOrigDst(src netip.AddrPort, proto uint8) netip.AddrPort 
 	if err := m.Lookup(fk, &od); err != nil {
 		fk.SrcPort = 0
 		if err2 := m.Lookup(fk, &od); err2 != nil {
-			return netip.AddrPort{}
+			loIP := netip.MustParseAddr("127.0.0.1").As4()
+			fk.SrcIP = binary.NativeEndian.Uint32(loIP[:])
+			if err3 := m.Lookup(fk, &od); err3 != nil {
+				return netip.AddrPort{}
+			}
 		}
 	}
 	var dstBytes [4]byte
@@ -220,7 +211,10 @@ func (i *Inbound) acceptTCP() {
 		go func(c net.Conn) {
 			defer c.Close()
 			src := c.RemoteAddr().(*net.TCPAddr).AddrPort()
-			dst := i.lookupOrigDst(src, 6)
+			dst := c.LocalAddr().(*net.TCPAddr).AddrPort()
+			if dst.Addr().IsLoopback() {
+				dst = i.lookupOrigDst(src, 6)
+			}
 			if !dst.IsValid() {
 				return
 			}
@@ -236,21 +230,39 @@ func (i *Inbound) acceptTCP() {
 	}
 }
 
+func parseOrigDstOOB(oob []byte) netip.AddrPort {
+	msgs, err := syscall.ParseSocketControlMessage(oob)
+	if err != nil {
+		return netip.AddrPort{}
+	}
+	for _, msg := range msgs {
+		if msg.Header.Level == syscall.SOL_IP && msg.Header.Type == syscall.IP_RECVORIGDSTADDR && len(msg.Data) >= 8 {
+			port := binary.BigEndian.Uint16(msg.Data[2:4])
+			var ip [4]byte
+			copy(ip[:], msg.Data[4:8])
+			return netip.AddrPortFrom(netip.AddrFrom4(ip), port)
+		}
+	}
+	_ = unsafe.Sizeof(0)
+	return netip.AddrPort{}
+}
+
 func (i *Inbound) acceptUDP() {
 	buffer := make([]byte, 65535)
+	oob := make([]byte, 1024)
 	for {
-		n, src, err := i.udpConn.ReadFromUDPAddrPort(buffer)
+		n, oobn, _, src, err := i.udpConn.ReadMsgUDPAddrPort(buffer, oob)
 		if err != nil {
 			return
 		}
-		dst := i.lookupOrigDst(src, 17)
+		dst := parseOrigDstOOB(oob[:oobn])
 		if !dst.IsValid() {
 			continue
 		}
 		payload := make([]byte, n)
 		copy(payload, buffer[:n])
 		go func(s, d netip.AddrPort, data []byte) {
-			pc := &ebpfPacketConn{udp: i.udpConn, src: s, dst: d, payload: data}
+			pc := &ebpfPacketConn{src: s, dst: d, payload: data}
 			meta := adapter.InboundContext{
 				Inbound:     i.Tag(),
 				InboundType: TypeEBPF,
@@ -264,7 +276,6 @@ func (i *Inbound) acceptUDP() {
 }
 
 type ebpfPacketConn struct {
-	udp     *net.UDPConn
 	src     netip.AddrPort
 	dst     netip.AddrPort
 	payload []byte
@@ -282,7 +293,19 @@ func (p *ebpfPacketConn) ReadPacket(b *buf.Buffer) (M.Socksaddr, error) {
 
 func (p *ebpfPacketConn) WritePacket(b *buf.Buffer, _ M.Socksaddr) error {
 	defer b.Release()
-	_, err := p.udp.WriteToUDPAddrPort(b.Bytes(), p.src)
+	lc := net.ListenConfig{
+		Control: func(network, address string, c syscall.RawConn) error {
+			return c.Control(func(fd uintptr) {
+				_ = syscall.SetsockoptInt(int(fd), syscall.SOL_IP, syscall.IP_TRANSPARENT, 1)
+			})
+		},
+	}
+	pc, err := lc.ListenPacket(context.Background(), "udp4", p.dst.String())
+	if err != nil {
+		return err
+	}
+	defer pc.Close()
+	_, err = pc.(*net.UDPConn).WriteToUDPAddrPort(b.Bytes(), p.src)
 	return err
 }
 
