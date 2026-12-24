@@ -80,7 +80,7 @@ int xbox_cgroup_connect4(struct bpf_sock_addr *ctx) {
 }
 
 SEC("classifier")
-int xbox_tc_ingress(struct __sk_buff *skb) {
+int xbox_tc_egress(struct __sk_buff *skb) {
     void *data_end = (void *)(long)skb->data_end;
     void *data = (void *)(long)skb->data;
 
@@ -91,18 +91,13 @@ int xbox_tc_ingress(struct __sk_buff *skb) {
     struct iphdr *ip = (void *)(eth + 1);
     if ((void *)(ip + 1) > data_end) return TC_ACT_OK;
     if (ip->ihl < 5) return TC_ACT_OK;
-    if (is_private_ipv4(ip->daddr)) return TC_ACT_OK;
-
-    __u32 zero = 0;
-    __u32 *proxy_port = bpf_map_lookup_elem(&cfg_map, &zero);
-    if (!proxy_port || *proxy_port == 0) return TC_ACT_OK;
+    if (ip->saddr != bpf_htonl(0x7f000001)) return TC_ACT_OK;
 
     __u32 ip_hdr_len = ip->ihl * 4;
     if ((void *)ip + ip_hdr_len > data_end) return TC_ACT_OK;
 
     __u8 proto = ip->protocol;
-    __u32 old_saddr = ip->saddr;
-    __u32 old_daddr = ip->daddr;
+    __u32 dst_ip = ip->daddr;
     __u16 sport = 0, dport = 0;
 
     if (proto == IPPROTO_TCP) {
@@ -119,38 +114,38 @@ int xbox_tc_ingress(struct __sk_buff *skb) {
         return TC_ACT_OK;
     }
 
+    __u32 zero = 0;
+    __u32 *proxy_port = bpf_map_lookup_elem(&cfg_map, &zero);
+    if (!proxy_port || sport != bpf_htons((__u16)(*proxy_port))) return TC_ACT_OK;
+
     struct flow_key fk = {};
-    fk.src_ip = old_saddr;
-    fk.src_port = sport;
+    fk.src_ip = dst_ip;
+    fk.src_port = dport;
     fk.proto = proto;
 
-    struct orig_dst od = {};
-    od.dst_ip = old_daddr;
-    od.dst_port = dport;
-    bpf_map_update_elem(&orig_dst_map, &fk, &od, BPF_ANY);
+    struct orig_dst *od = bpf_map_lookup_elem(&orig_dst_map, &fk);
+    if (!od) return TC_ACT_OK;
 
-    __u32 new_daddr = bpf_htonl(0x7f000001);
-    __u16 new_dport = bpf_htons((__u16)(*proxy_port));
+    __u32 orig_ip = od->dst_ip;
+    __u16 orig_port = od->dst_port;
+    __u32 old_saddr = ip->saddr;
 
     __u32 l3_off = sizeof(struct ethhdr);
     __u32 l4_off = l3_off + ip_hdr_len;
 
-    bpf_skb_store_bytes(skb, l3_off + offsetof(struct iphdr, daddr), &new_daddr, sizeof(new_daddr), 0);
-    bpf_l3_csum_replace(skb, l3_off + offsetof(struct iphdr, check), old_daddr, new_daddr, sizeof(new_daddr));
+    bpf_skb_store_bytes(skb, l3_off + offsetof(struct iphdr, saddr), &orig_ip, sizeof(orig_ip), 0);
+    bpf_l3_csum_replace(skb, l3_off + offsetof(struct iphdr, check), old_saddr, orig_ip, sizeof(orig_ip));
 
     if (proto == IPPROTO_TCP) {
-        bpf_skb_store_bytes(skb, l4_off + offsetof(struct tcphdr, dest), &new_dport, sizeof(new_dport), 0);
-        bpf_l4_csum_replace(skb, l4_off + offsetof(struct tcphdr, check), old_daddr, new_daddr, BPF_F_PSEUDO_HDR | sizeof(new_daddr));
-        bpf_l4_csum_replace(skb, l4_off + offsetof(struct tcphdr, check), dport, new_dport, sizeof(new_dport));
+        bpf_skb_store_bytes(skb, l4_off + offsetof(struct tcphdr, source), &orig_port, sizeof(orig_port), 0);
+        bpf_l4_csum_replace(skb, l4_off + offsetof(struct tcphdr, check), old_saddr, orig_ip, BPF_F_PSEUDO_HDR | sizeof(orig_ip));
+        bpf_l4_csum_replace(skb, l4_off + offsetof(struct tcphdr, check), sport, orig_port, sizeof(orig_port));
     } else {
-        bpf_skb_store_bytes(skb, l4_off + offsetof(struct udphdr, dest), &new_dport, sizeof(new_dport), 0);
-        bpf_l4_csum_replace(skb, l4_off + offsetof(struct udphdr, check), old_daddr, new_daddr, BPF_F_PSEUDO_HDR | sizeof(new_daddr));
-        bpf_l4_csum_replace(skb, l4_off + offsetof(struct udphdr, check), dport, new_dport, sizeof(new_dport));
+        bpf_skb_store_bytes(skb, l4_off + offsetof(struct udphdr, source), &orig_port, sizeof(orig_port), 0);
+        bpf_l4_csum_replace(skb, l4_off + offsetof(struct udphdr, check), old_saddr, orig_ip, BPF_F_PSEUDO_HDR | sizeof(orig_ip));
+        bpf_l4_csum_replace(skb, l4_off + offsetof(struct udphdr, check), sport, orig_port, sizeof(orig_port));
     }
-
-    __u8 zero_mac[6] = {0, 0, 0, 0, 0, 0};
-    bpf_skb_store_bytes(skb, 0, zero_mac, 6, 0);
-    return bpf_redirect(1, BPF_F_INGRESS);
+    return TC_ACT_OK;
 }
 
 char _license[] SEC("license") = "GPL";
