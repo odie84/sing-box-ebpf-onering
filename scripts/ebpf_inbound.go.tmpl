@@ -166,3 +166,60 @@ func (i *Inbound) Close() error {
 	}
 	return nil
 }
+
+func (i *Inbound) acceptUDP() {
+	buffer := make([]byte, 65535)
+	for {
+		n, src, err := i.udpConn.ReadFromUDPAddrPort(buffer)
+		if err != nil {
+			return
+		}
+		dst := i.lookupOrigDst(src, 17)
+		if !dst.IsValid() {
+			continue
+		}
+		payload := make([]byte, n)
+		copy(payload, buffer[:n])
+		go func(s, d netip.AddrPort, data []byte) {
+			pc := &ebpfPacketConn{udp: i.udpConn, src: s, dst: d, payload: data}
+			meta := adapter.InboundContext{
+				Inbound:     i.Tag(),
+				InboundType: TypeEBPF,
+				Network:     N.NetworkUDP,
+				Source:      M.SocksaddrFromNetIP(s),
+				Destination: M.SocksaddrFromNetIP(d),
+			}
+			i.router.RoutePacketConnectionEx(i.ctx, pc, meta, nil)
+		}(src, dst, payload)
+	}
+}
+
+type ebpfPacketConn struct {
+	udp     *net.UDPConn
+	src     netip.AddrPort
+	dst     netip.AddrPort
+	payload []byte
+	read    bool
+}
+
+func (p *ebpfPacketConn) ReadPacket(b *buf.Buffer) (M.Socksaddr, error) {
+	if p.read {
+		return M.Socksaddr{}, net.ErrClosed
+	}
+	p.read = true
+	_, _ = b.Write(p.payload)
+	return M.SocksaddrFromNetIP(p.dst), nil
+}
+
+func (p *ebpfPacketConn) WritePacket(b *buf.Buffer, _ M.Socksaddr) error {
+	defer b.Release()
+	_, err := p.udp.WriteToUDPAddrPort(b.Bytes(), p.src)
+	return err
+}
+
+func (p *ebpfPacketConn) Close() error                       { return nil }
+func (p *ebpfPacketConn) LocalAddr() net.Addr                { return net.UDPAddrFromAddrPort(p.dst) }
+func (p *ebpfPacketConn) RemoteAddr() net.Addr               { return net.UDPAddrFromAddrPort(p.src) }
+func (p *ebpfPacketConn) SetDeadline(_ time.Time) error      { return nil }
+func (p *ebpfPacketConn) SetReadDeadline(_ time.Time) error  { return nil }
+func (p *ebpfPacketConn) SetWriteDeadline(_ time.Time) error { return nil }
