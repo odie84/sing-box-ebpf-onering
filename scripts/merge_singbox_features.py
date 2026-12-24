@@ -68,28 +68,33 @@ if (sb / "protocol" / "ebpf").exists():
     print("Native CHIZI-0618 protocol/ebpf detected, keeping intact.")
 
 # 3. Inject OneRing v2 from jhopan/singbox-onering
-if (or_repo / "onering.go").exists():
-    or_code = (or_repo / "onering.go").read_text()
-    or_code = re.sub(r'^package\s+\w+', 'package tls', or_code, count=1)
-    (sb / "common" / "tls" / "onering.go").write_text(or_code)
-    for fname, call_pat in [
-        ("std_client.go", "tlsConn := tls.Client(conn, c.config)"),
-        ("utls_client.go", "tlsConn := utls.UClient(conn, c.config"),
-    ]:
-        fpath = sb / "common" / "tls" / fname
-        if fpath.exists():
-            txt = fpath.read_text()
-            if "ParseOneRing" not in txt and call_pat in txt:
-                hook = (
-                    'orSpec := ParseOneRing(c.config.ServerName)\n'
-                    '\tcfgUse := c.config\n'
-                    '\tif orSpec.Active {\n'
-                    '\t\tcfgUse = c.config.Clone()\n'
-                    '\t\tcfgUse.ServerName = orSpec.Real\n'
-                    '\t\tif orSpec.Mode == "front" { cfgUse.ServerName = orSpec.Bug; cfgUse.InsecureSkipVerify = true }\n'
-                    '\t\tconn = wrapOneRingConn(conn, orSpec)\n'
-                    '\t}\n\t' + call_pat.replace("c.config", "cfgUse")
-                )
-                fpath.write_text(txt.replace(call_pat, hook, 1))
+for src_file in or_repo.glob("*.go"):
+    txt = src_file.read_text()
+    m = re.search(r'^package\s+(\w+)', txt, re.M)
+    pkg = m.group(1) if m else ""
+    if pkg == "tls":
+        shutil.copy2(src_file, sb / "common" / "tls" / src_file.name)
+    elif pkg == "outbound" and (sb / "outbound").exists():
+        shutil.copy2(src_file, sb / "outbound" / src_file.name)
+
+for fname, call_pat in [
+    ("std_client.go", "tlsConn := tls.Client(conn, c.config)"),
+    ("utls_client.go", "tlsConn := utls.UClient(conn, c.config"),
+]:
+    fpath = sb / "common" / "tls" / fname
+    if fpath.exists():
+        txt = fpath.read_text()
+        if "ParseOneRing" not in txt and call_pat in txt:
+            hook = (
+                'orSpec := ParseOneRing(c.config.ServerName)\n'
+                '\tcfgUse := c.config\n'
+                '\tif orSpec.Active {\n'
+                '\t\tcfgUse = c.config.Clone()\n'
+                '\t\tcfgUse.ServerName = orSpec.Real\n'
+                '\t\tif orSpec.Mode == "front" { cfgUse.ServerName = orSpec.Bug; cfgUse.InsecureSkipVerify = true }\n'
+                '\t\tconn = wrapOneRingConn(conn, orSpec)\n'
+                '\t}\n\t' + call_pat.replace("c.config", "cfgUse")
+            )
+            fpath.write_text(txt.replace(call_pat, hook, 1))
 
 print("Successfully merged XHTTP + OneRing v2 onto CHIZI-0618/sing-box!")
