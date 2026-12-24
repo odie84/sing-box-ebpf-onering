@@ -6,6 +6,7 @@ or_repo = pathlib.Path("onering-kit")
 
 GH_SB = "github.com" + "/sagernet/sing-box"
 GH_SG = "github.com" + "/sagernet/sing"
+GH_CILIUM = "github.com" + "/cilium/ebpf"
 
 # 1. Inject XHTTP transport (transport/v2rayxhttp)
 xhttp_dir = sb / "transport" / "v2rayxhttp"
