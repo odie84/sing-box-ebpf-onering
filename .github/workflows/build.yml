@@ -40,9 +40,6 @@ jobs:
 
       - name: Merge XHTTP & OneRing v2
         run: |
-          cd sb-upstream
-          git apply --whitespace=nowarn --3way ../onering-kit/onering.patch || true
-          cd ..
           python3 scripts/merge_singbox_features.py
 
       - name: Tidy & Build Sing-Box
