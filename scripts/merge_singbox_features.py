@@ -82,7 +82,7 @@ for fname in ["std_client.go", "utls_client.go"]:
         if "ParseOneRing" not in txt:
             txt, cnt = re.subn(
                 r'(([a-zA-Z0-9_.]+)\.ServerName\s*=\s*([^\n]+))',
-                r'\1\n\tif _, bug := ParseOneRing(\2.ServerName); bug != "" { \2.ServerName = bug; \2.InsecureSkipVerify = true }',
+                r'\1\n\tif real, _ := ParseOneRing(\2.ServerName); real != "" { \2.ServerName = real }',
                 txt,
                 count=1,
             )
