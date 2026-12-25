@@ -81,18 +81,11 @@ for fname in ["std_client.go", "utls_client.go"]:
         txt = fpath.read_text()
         if "ParseOneRing" not in txt:
             txt, cnt = re.subn(
-                r'(ServerName:\s*[^,\n]+)',
-                r'ServerName: func(s string) string { if real, _ := ParseOneRing(s); real != "" { return real }; return s }(options.ServerName)',
+                r'(([a-zA-Z0-9_.]+)\.ServerName\s*=\s*([^\n]+))',
+                r'\1\n\tif real, _ := ParseOneRing(\2.ServerName); real != "" { \2.ServerName = real }',
                 txt,
                 count=1,
             )
-            if cnt == 0:
-                txt, cnt = re.subn(
-                    r'(tlsConfig\.ServerName\s*=\s*[^\n]+)',
-                    r'\1\n\tif real, _ := ParseOneRing(tlsConfig.ServerName); real != "" { tlsConfig.ServerName = real }',
-                    txt,
-                    count=1,
-                )
             print(f"OneRing v2 hook in {fname}: count={cnt}")
             fpath.write_text(txt)
 
