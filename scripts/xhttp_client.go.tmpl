@@ -69,8 +69,8 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 	}
 	mode := strings.ToLower(strings.TrimSpace(options.Mode))
 		if mode == "" || mode == "auto" {
-		mode = "packet-up"
-	}
+			mode = "stream-one"
+		}
 	
 	poolSize := 1
 	if tlsConfig != nil {
@@ -137,26 +137,29 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 	hc := c.pickClient()
 
 	if c.mode == "stream-one" {
-		pr, pw := io.Pipe()
-		req, err := http.NewRequestWithContext(c.ctx, http.MethodPost, scheme+"://"+c.host+c.path, pr)
-		if err != nil {
-			_ = pr.Close()
-			_ = pw.Close()
-			return nil, err
-		}
-		applyXhttpHeaders(req, c.host, c.headers)
-		respCh := make(chan *http.Response, 1)
-		errCh := make(chan error, 1)
-		go func() {
-			resp, doErr := hc.Do(req)
-			if doErr != nil {
-				errCh <- doErr
-				return
-			}
-			respCh <- resp
-		}()
-		return &xhttpStreamConn{writer: pw, respCh: respCh, errCh: errCh}, nil
-	}
+ 		pr, pw := io.Pipe()
+ 		req, err := http.NewRequestWithContext(c.ctx, http.MethodPost, scheme+"://"+c.host+c.path, pr)
+ 		if err != nil {
+ 			_ = pr.Close()
+ 			_ = pw.Close()
+ 			return nil, err
+ 		}
+ 		req.ContentLength = -1
+ 		applyXhttpHeaders(req, c.host, c.headers)
+ 		req.Header.Set("Cache-Control", "no-store")
+ 		respCh := make(chan *http.Response, 1)
+ 		errCh := make(chan error, 1)
+ 		go func() {
+ 			resp, doErr := hc.Do(req)
+ 			if doErr != nil {
+ 				errCh <- doErr
+ 				return
+ 			}
+ 			respCh <- resp
+ 	}()
+ 	return &xhttpStreamConn{writer: pw, respCh: respCh, errCh: errCh}, nil
+ }
+
 
 	sid := newSessionID()
 	sessURL := fmt.Sprintf("%s://%s%s/%s", scheme, c.host, basePath, sid)
