@@ -77,24 +77,26 @@ for src_file in or_repo.glob("*.go"):
     elif pkg == "outbound" and (sb / "outbound").exists():
         shutil.copy2(src_file, sb / "outbound" / src_file.name)
 
-for fname, call_pat in [
-    ("std_client.go", "tlsConn := tls.Client(conn, c.config)"),
-    ("utls_client.go", "tlsConn := utls.UClient(conn, c.config"),
+for fname, call_pat, cfg_var in [
+    ("std_client.go", "tlsConn := tls.Client(conn, c.config)", "c.config"),
+    ("utls_client.go", "tlsConn := utls.UClient(conn, tlsConfig", "tlsConfig"),
+    ("utls_client.go", "tlsConn := utls.UClient(conn, c.config", "c.config"),
 ]:
     fpath = sb / "common" / "tls" / fname
     if fpath.exists():
         txt = fpath.read_text()
         if "ParseOneRing" not in txt and call_pat in txt:
             hook = (
-                'orSpec := ParseOneRing(c.config.ServerName)\n'
-                '\tcfgUse := c.config\n'
+                f'orSpec := ParseOneRing({cfg_var}.ServerName)\n'
+                f'\tcfgUse := {cfg_var}\n'
                 '\tif orSpec.Active {\n'
-                '\t\tcfgUse = c.config.Clone()\n'
+                f'\t\tcfgUse = {cfg_var}.Clone()\n'
                 '\t\tcfgUse.ServerName = orSpec.Real\n'
                 '\t\tif orSpec.Mode == "front" { cfgUse.ServerName = orSpec.Bug; cfgUse.InsecureSkipVerify = true }\n'
                 '\t\tconn = wrapOneRingConn(conn, orSpec)\n'
-                '\t}\n\t' + call_pat.replace("c.config", "cfgUse")
+                '\t}\n\t' + call_pat.replace(cfg_var, "cfgUse")
             )
             fpath.write_text(txt.replace(call_pat, hook, 1))
+            print(f"Hooked OneRing v2 into {fname} ({cfg_var})")
 
 print("Successfully merged XHTTP + OneRing v2 onto CHIZI-0618/sing-box!")
