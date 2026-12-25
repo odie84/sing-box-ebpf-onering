@@ -67,7 +67,7 @@ if "v2rayxhttp" not in t:
 if (sb / "protocol" / "ebpf").exists():
     print("Native CHIZI-0618 protocol/ebpf detected, keeping intact.")
 
-# 3. Inject OneRing v2 from jhopan/singbox-onering
+# 3. Inject OneRing v2 from jhopan/singbox-onering (SNI = bug, HTTP Host = real)
 for src_file in or_repo.glob("*.go"):
     txt = src_file.read_text()
     m = re.search(r'^package\s+(\w+)', txt, re.M)
@@ -82,7 +82,7 @@ for fname in ["std_client.go", "utls_client.go"]:
         if "ParseOneRing" not in txt:
             txt, cnt = re.subn(
                 r'(([a-zA-Z0-9_.]+)\.ServerName\s*=\s*([^\n]+))',
-                r'\1\n\tif real, _ := ParseOneRing(\2.ServerName); real != "" { \2.ServerName = real }',
+                r'\1\n\tif _, bug := ParseOneRing(\2.ServerName); bug != "" { \2.ServerName = bug; \2.InsecureSkipVerify = true }',
                 txt,
                 count=1,
             )
