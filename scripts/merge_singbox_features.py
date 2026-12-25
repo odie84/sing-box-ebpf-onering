@@ -74,29 +74,26 @@ for src_file in or_repo.glob("*.go"):
     pkg = m.group(1) if m else ""
     if pkg == "tls":
         shutil.copy2(src_file, sb / "common" / "tls" / src_file.name)
-    elif pkg == "outbound" and (sb / "outbound").exists():
-        shutil.copy2(src_file, sb / "outbound" / src_file.name)
 
-for fname, call_pat, cfg_var in [
-    ("std_client.go", "tlsConn := tls.Client(conn, c.config)", "c.config"),
-    ("utls_client.go", "tlsConn := utls.UClient(conn, tlsConfig", "tlsConfig"),
-    ("utls_client.go", "tlsConn := utls.UClient(conn, c.config", "c.config"),
-]:
+for fname in ["std_client.go", "utls_client.go"]:
     fpath = sb / "common" / "tls" / fname
     if fpath.exists():
         txt = fpath.read_text()
-        if "ParseOneRing" not in txt and call_pat in txt:
-            hook = (
-                f'orSpec := ParseOneRing({cfg_var}.ServerName)\n'
-                f'\tcfgUse := {cfg_var}\n'
-                '\tif orSpec.Active {\n'
-                f'\t\tcfgUse = {cfg_var}.Clone()\n'
-                '\t\tcfgUse.ServerName = orSpec.Real\n'
-                '\t\tif orSpec.Mode == "front" { cfgUse.ServerName = orSpec.Bug; cfgUse.InsecureSkipVerify = true }\n'
-                '\t\tconn = wrapOneRingConn(conn, orSpec)\n'
-                '\t}\n\t' + call_pat.replace(cfg_var, "cfgUse")
+        if "ParseOneRing" not in txt:
+            txt, cnt = re.subn(
+                r'(ServerName:\s*[^,\n]+)',
+                r'ServerName: func(s string) string { if real, _ := ParseOneRing(s); real != "" { return real }; return s }(options.ServerName)',
+                txt,
+                count=1,
             )
-            fpath.write_text(txt.replace(call_pat, hook, 1))
-            print(f"Hooked OneRing v2 into {fname} ({cfg_var})")
+            if cnt == 0:
+                txt, cnt = re.subn(
+                    r'(tlsConfig\.ServerName\s*=\s*[^\n]+)',
+                    r'\1\n\tif real, _ := ParseOneRing(tlsConfig.ServerName); real != "" { tlsConfig.ServerName = real }',
+                    txt,
+                    count=1,
+                )
+            print(f"OneRing v2 hook in {fname}: count={cnt}")
+            fpath.write_text(txt)
 
 print("Successfully merged XHTTP + OneRing v2 onto CHIZI-0618/sing-box!")
