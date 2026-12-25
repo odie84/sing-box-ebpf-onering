@@ -69,13 +69,10 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 	}
 	mode := strings.ToLower(strings.TrimSpace(options.Mode))
 		if mode == "" || mode == "auto" {
-			mode = "stream-one"
+			mode = "packet-up"
 		}
+		poolSize := 1
 	
-	poolSize := 1
-	if tlsConfig != nil {
-		poolSize = 4
-	}
 	clients := make([]*http.Client, poolSize)
 	for idx := 0; idx < poolSize; idx++ {
 		var rt http.RoundTripper
@@ -234,10 +231,11 @@ func (x *xhttpPacketConn) Write(p []byte) (int, error) {
 	}
 	applyXhttpHeaders(req, x.c.host, x.c.headers)
 	req.Header.Set("Content-Type", "application/octet-stream")
-	resp, err := x.hc.Do(req)
+		resp, err := x.hc.Do(req)
 	if err != nil {
 		return 0, err
 	}
+	_, _ = io.Copy(io.Discard, resp.Body)
 	_ = resp.Body.Close()
 	if resp.StatusCode >= 400 {
 		return 0, fmt.Errorf("xhttp uplink HTTP %d", resp.StatusCode)
