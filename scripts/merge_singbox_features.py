@@ -92,19 +92,13 @@ if std_file.exists():
     if '"net"' not in stxt:
         stxt = stxt.replace('import (\n', 'import (\n\t"net"\n', 1)
     if "parseOneRingDesync" not in stxt:
-        stxt, cnt = re.subn(
-            r'(([a-zA-Z0-9_.]+)\.ServerName\s*=\s*([^\n]+))',
-            r'\1\n\tvar _orReal, _orBug string\n\tvar _orOk bool\n\t_ = _orBug\n\tif _orReal, _orBug, _orOk = parseOneRingDesync(\2.ServerName); _orOk {\n\t\t\2.ServerName = _orReal\n\t}',
-            stxt,
-            count=1,
-        )
         stxt, cnt2 = re.subn(
-            r'((?:stdlib)?tls\.Client\(\s*)([a-zA-Z0-9_.]+)(\s*,)',
-            r'\1func() net.Conn { if _orOk { return wrapOneRingDesyncConn(\2, _orReal, _orBug) }; return \2 }()\3',
+            r'((?:stdlib)?tls\.Client\(\s*)([a-zA-Z0-9_.]+)(\s*,\s*)([a-zA-Z0-9_.]+)(\s*\))',
+            r'\1func() net.Conn { if r, b, ok := parseOneRingDesync(\4.ServerName); ok { \4.ServerName = r; return wrapOneRingDesyncConn(\2, r, b) }; return \2 }()\3\4\5',
             stxt,
             count=1,
         )
-        print(f"OneRing Desync hook in std_client.go: count={cnt}, client={cnt2}")
+        print(f"OneRing Desync hook in std_client.go: client={cnt2}")
     std_file.write_text(stxt)
 
 oca_dir = sb / "service" / "origin_ca"
