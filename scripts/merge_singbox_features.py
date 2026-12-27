@@ -89,6 +89,8 @@ for utls_name in ["utls.go", "utls_client.go"]:
 std_file = sb / "common" / "tls" / "std_client.go"
 if std_file.exists():
     stxt = std_file.read_text()
+    if '"net"' not in stxt:
+        stxt = stxt.replace('import (\n', 'import (\n\t"net"\n', 1)
     if "parseOneRingDesync" not in stxt:
         stxt, cnt = re.subn(
             r'(([a-zA-Z0-9_.]+)\.ServerName\s*=\s*([^\n]+))',
@@ -103,7 +105,6 @@ if std_file.exists():
             count=1,
         )
         print(f"OneRing Desync hook in std_client.go: count={cnt}")
-        std_file.write_text(stxt)
-
+    std_file.write_text(stxt)
 
 print("Successfully merged XHTTP + OneRing v2 onto CHIZI-0618/sing-box!")
