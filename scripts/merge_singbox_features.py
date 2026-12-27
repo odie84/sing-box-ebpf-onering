@@ -107,4 +107,11 @@ if std_file.exists():
         print(f"OneRing Desync hook in std_client.go: count={cnt}")
     std_file.write_text(stxt)
 
+oca_dir = sb / "service" / "origin_ca"
+if not oca_dir.exists():
+    oca_dir.mkdir(parents=True, exist_ok=True)
+    (oca_dir / "origin_ca.go").write_text(
+        'package origin_ca\n\nimport "crypto/x509"\n\nfunc CertPool() *x509.CertPool { return nil }\n'
+    )    
+
 print("Successfully merged XHTTP + OneRing v2 onto CHIZI-0618/sing-box!")
