@@ -67,15 +67,9 @@ if "v2rayxhttp" not in t:
 if (sb / "protocol" / "ebpf").exists():
     print("Native CHIZI-0618 protocol/ebpf detected, keeping intact.")
 
-# 3. Inject OneRing v2 from jhopan/singbox-onering (SNI = bug, Verify = real)
-for src_file in or_repo.glob("*.go"):
-    txt = src_file.read_text()
-    m = re.search(r'^package\s+(\w+)', txt, re.M)
-    pkg = m.group(1) if m else ""
-    if pkg == "tls":
-        shutil.copy2(src_file, sb / "common" / "tls" / src_file.name)
+# 3. Inject OneRing Desync (TTL=3 Fake ClientHello + Real ClientHello) onto CHIZI-0618/sing-box
+shutil.copy2("scripts/onering_desync.go.tmpl", sb / "common" / "tls" / "onering_desync.go")
 
-# Bypass uTLS bila ServerName diawali "onering:" agar langsung memakai std_client yang sudah di-patch OneRing
 for utls_name in ["utls.go", "utls_client.go"]:
     uf = sb / "common" / "tls" / utls_name
     if uf.exists():
@@ -92,18 +86,24 @@ for utls_name in ["utls.go", "utls_client.go"]:
             uf.write_text(utxt)
             print(f"OneRing uTLS bypass injected in {utls_name}")
 
-# Pada std_client.go: kirim SNI = bug, verifikasi sertifikat terhadap real
 std_file = sb / "common" / "tls" / "std_client.go"
 if std_file.exists():
     stxt = std_file.read_text()
-    if "ParseOneRing" not in stxt:
+    if "parseOneRingDesync" not in stxt:
         stxt, cnt = re.subn(
             r'(([a-zA-Z0-9_.]+)\.ServerName\s*=\s*([^\n]+))',
-            r'\1\n\tif real, bug := ParseOneRing(\2.ServerName); real != "" && bug != "" {\n\t\t\2.ServerName = bug\n\t\t\2.InsecureSkipVerify = true\n\t}',
+            r'\1\n\tvar _orReal, _orBug string\n\tvar _orOk bool\n\tif _orReal, _orBug, _orOk = parseOneRingDesync(\2.ServerName); _orOk {\n\t\t\2.ServerName = _orReal\n\t}',
             stxt,
             count=1,
         )
-        print(f"OneRing v2 hook in std_client.go: count={cnt}")
+        stxt = re.sub(
+            r'stdlibtls\.Client\(\s*conn\s*,',
+            r'stdlibtls.Client(func() net.Conn { if _orOk { return wrapOneRingDesyncConn(conn, _orReal, _orBug) }; return conn }(),',
+            stxt,
+            count=1,
+        )
+        print(f"OneRing Desync hook in std_client.go: count={cnt}")
         std_file.write_text(stxt)
+
 
 print("Successfully merged XHTTP + OneRing v2 onto CHIZI-0618/sing-box!")
