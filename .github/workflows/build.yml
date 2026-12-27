@@ -32,21 +32,20 @@ jobs:
           go-version: "1.26"
           cache: false
 
-      - name: Checkout CHIZI-0618/sing-box & OneRing
+      - name: Checkout CHIZI-0618/sing-box
         run: |
           GH_BASE="https://github.com"
           git clone --depth 1 -b ebpf-inbound "${GH_BASE}/CHIZI-0618/sing-box.git" sb-upstream
-          git clone --depth 1 "${GH_BASE}/jhopan/singbox-onering.git" onering-kit
 
-      - name: Merge XHTTP & OneRing v2
+      - name: Merge XHTTP & OneRing Desync
         run: |
           python3 scripts/merge_singbox_features.py
 
-      - name: Tidy & Build Sing-Box
+      - name: Download Deps & Build Sing-Box
         working-directory: sb-upstream
         run: |
           mkdir -p ../release
-          go mod tidy
+          go mod download
           VERSION=$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?' constant/version.go | head -n1)
           [ -z "$VERSION" ] && VERSION="1.14.11"
           echo "VERSION=$VERSION" >> $GITHUB_ENV
