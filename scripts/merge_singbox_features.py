@@ -67,7 +67,7 @@ if "v2rayxhttp" not in t:
 if (sb / "protocol" / "ebpf").exists():
     print("Native CHIZI-0618 protocol/ebpf detected, keeping intact.")
 
-# 3. Inject OneRing v2 from jhopan/singbox-onering (SNI = bug, HTTP Host = real)
+# 3. Inject OneRing v2 from jhopan/singbox-onering (SNI = bug, Verify = real)
 for src_file in or_repo.glob("*.go"):
     txt = src_file.read_text()
     m = re.search(r'^package\s+(\w+)', txt, re.M)
@@ -75,18 +75,35 @@ for src_file in or_repo.glob("*.go"):
     if pkg == "tls":
         shutil.copy2(src_file, sb / "common" / "tls" / src_file.name)
 
-for fname in ["std_client.go", "utls_client.go"]:
-    fpath = sb / "common" / "tls" / fname
-    if fpath.exists():
-        txt = fpath.read_text()
-        if "ParseOneRing" not in txt:
-            txt, cnt = re.subn(
-                r'(([a-zA-Z0-9_.]+)\.ServerName\s*=\s*([^\n]+))',
-                r'\1\n\tif real, _ := ParseOneRing(\2.ServerName); real != "" { \2.ServerName = real }',
-                txt,
+# Bypass uTLS bila ServerName diawali "onering:" agar langsung memakai std_client yang sudah di-patch OneRing
+for utls_name in ["utls.go", "utls_client.go"]:
+    uf = sb / "common" / "tls" / utls_name
+    if uf.exists():
+        utxt = uf.read_text()
+        if "onering:" not in utxt and "NewSTDClient" in utxt:
+            utxt = re.sub(
+                r'(func NewUTLSClient\([^{]+\{\n)',
+                r'\1\tif strings.HasPrefix(options.ServerName, "onering:") {\n\t\treturn NewSTDClient(ctx, logger, serverAddress, options)\n\t}\n',
+                utxt,
                 count=1,
             )
-            print(f"OneRing v2 hook in {fname}: count={cnt}")
-            fpath.write_text(txt)
+            if '"strings"' not in utxt:
+                utxt = utxt.replace('import (\n', 'import (\n\t"strings"\n', 1)
+            uf.write_text(utxt)
+            print(f"OneRing uTLS bypass injected in {utls_name}")
+
+# Pada std_client.go: kirim SNI = bug, verifikasi sertifikat terhadap real
+std_file = sb / "common" / "tls" / "std_client.go"
+if std_file.exists():
+    stxt = std_file.read_text()
+    if "ParseOneRing" not in stxt:
+        stxt, cnt = re.subn(
+            r'(([a-zA-Z0-9_.]+)\.ServerName\s*=\s*([^\n]+))',
+            r'\1\n\tif real, bug := ParseOneRing(\2.ServerName); real != "" && bug != "" {\n\t\t\2.ServerName = bug\n\t\t\2.InsecureSkipVerify = true\n\t}',
+            stxt,
+            count=1,
+        )
+        print(f"OneRing v2 hook in std_client.go: count={cnt}")
+        std_file.write_text(stxt)
 
 print("Successfully merged XHTTP + OneRing v2 onto CHIZI-0618/sing-box!")
