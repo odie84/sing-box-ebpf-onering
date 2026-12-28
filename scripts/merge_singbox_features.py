@@ -101,17 +101,15 @@ for fname in ["std_client.go", "utls_client.go"]:
                 txt = txt.replace(
                     "serverName = options.ServerName",
                     'serverName = options.ServerName\n\t\tif real, _ := ParseOneRing(serverName); real != "" { serverName = real }',
-                    1,
                 )
                 print(f"OneRing jhopan hook (options.ServerName) in {fname}: OK")
             else:
                 txt, cnt = re.subn(
-                    r'(ServerName\s*[:=]\s*)([^\n,}]+)',
+                    r'(ServerName:\s*)([^\n,}]+)',
                     r'\1func() string { _s := \2; if real, _ := ParseOneRing(_s); real != "" { return real }; return _s }()',
                     txt,
-                    count=1,
                 )
-                print(f"OneRing fallback hook in {fname}: count={cnt}")
+                print(f"OneRing hook in {fname}: count={cnt}")
             fpath.write_text(txt)
-
+            
 print("Successfully merged CHIZI eBPF + Leadaxe XHTTP + Jhopan OneRing!")
