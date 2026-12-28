@@ -1,111 +1,264 @@
-import pathlib, shutil, re
+package tls
 
-sb = pathlib.Path("sb-upstream")
-or_repo = pathlib.Path("onering-kit")
-
-GH_SB = "github.com" + "/sagernet/sing-box"
-GH_SG = "github.com" + "/sagernet/sing"
-
-# 1. Inject XHTTP transport (transport/v2rayxhttp)
-xhttp_dir = sb / "transport" / "v2rayxhttp"
-xhttp_dir.mkdir(parents=True, exist_ok=True)
-
-tmpl = pathlib.Path("scripts/xhttp_client.go.tmpl").read_text()
-proper_imports = (
-    'import (\n'
-    '\t"bytes"\n'
-    '\t"context"\n'
-    '\t"crypto/rand"\n'
-    '\tstdlibtls "crypto/tls"\n'
-    '\t"encoding/hex"\n'
-    '\t"fmt"\n'
-    '\t"io"\n'
-    '\t"net"\n'
-    '\t"net/http"\n'
-    '\t"strings"\n'
-    '\t"sync"\n'
-    '\t"sync/atomic"\n'
-    '\t"time"\n\n'
-    f'\t"{GH_SB}/adapter"\n'
-    f'\t"{GH_SB}/common/tls"\n'
-    f'\t"{GH_SB}/option"\n'
-    f'\t"{GH_SG}/common"\n'
-    f'\t"{GH_SG}/common/buf"\n'
-    f'\tM "{GH_SG}/common/metadata"\n'
-    f'\tN "{GH_SG}/common/network"\n'
-    '\t"golang.org/x/net/http2"\n'
-    ')'
+import (
+	"bytes"
+	"encoding/binary"
+	"net"
+	"strings"
+	"syscall"
+	"unsafe"
 )
-client_code = re.sub(r'import\s*\([\s\S]*?\)', proper_imports, tmpl, count=1)
-(xhttp_dir / "client.go").write_text(client_code)
 
-c_v2 = sb / "constant" / "v2ray.go"
-t = c_v2.read_text()
-if "V2RayTransportTypeXHTTP" not in t:
-    t = t.replace('V2RayTransportTypeHTTPUpgrade = "httpupgrade"', 'V2RayTransportTypeHTTPUpgrade = "httpupgrade"\n\tV2RayTransportTypeXHTTP       = "xhttp"')
-    c_v2.write_text(t)
+const (
+	tcpRepair      = 19
+	tcpRepairQueue = 20
+	tcpQueueSeq    = 21
+	tcpRepairOn    = 1
+	tcpRepairOff   = 0
+	tcpSendQueue   = 2
+	tcpRecvQueue   = 1
+)
 
-o_v2 = sb / "option" / "v2ray_transport.go"
-t = o_v2.read_text()
-if "V2RayXHTTPOptions" not in t:
-    t = t.replace('enum:"http,ws,quic,grpc,httpupgrade"', 'enum:"http,ws,quic,grpc,httpupgrade,xhttp"')
-    t = t.replace('HTTPUpgradeOptions V2RayHTTPUpgradeOptions `json:"-"`', 'HTTPUpgradeOptions V2RayHTTPUpgradeOptions `json:"-"`\n\tXHTTPOptions       V2RayXHTTPOptions       `json:"-"`')
-    t = t.replace('\tcase C.V2RayTransportTypeHTTPUpgrade:\n\t\tv = o.HTTPUpgradeOptions', '\tcase C.V2RayTransportTypeHTTPUpgrade:\n\t\tv = o.HTTPUpgradeOptions\n\tcase C.V2RayTransportTypeXHTTP:\n\t\tv = o.XHTTPOptions')
-    t = t.replace('\tcase C.V2RayTransportTypeHTTPUpgrade:\n\t\tv = &o.HTTPUpgradeOptions', '\tcase C.V2RayTransportTypeHTTPUpgrade:\n\t\tv = &o.HTTPUpgradeOptions\n\tcase C.V2RayTransportTypeXHTTP:\n\t\tv = &o.XHTTPOptions')
-    t = t.replace('{Value: C.V2RayTransportTypeHTTPUpgrade, StructType: reflect.TypeFor[V2RayHTTPUpgradeOptions]()},', '{Value: C.V2RayTransportTypeHTTPUpgrade, StructType: reflect.TypeFor[V2RayHTTPUpgradeOptions]()},\n\t\t\t{Value: C.V2RayTransportTypeXHTTP, StructType: reflect.TypeFor[V2RayXHTTPOptions]()},')
-    t += '\ntype V2RayXHTTPOptions struct {\n\tHost    string               `json:"host,omitempty"`\n\tPath    string               `json:"path,omitempty"`\n\tMode    string               `json:"mode,omitempty"`\n\tHeaders badoption.HTTPHeader `json:"headers,omitempty"`\n\tExtra   any                  `json:"extra,omitempty"`\n}\n'
-    o_v2.write_text(t)
+func parseOneRingDesync(sni string) (realSNI, bugSNI string, ok bool) {
+	if !strings.HasPrefix(sni, "onering:") {
+		return "", "", false
+	}
+	parts := strings.Split(strings.TrimPrefix(sni, "onering:"), ":")
+	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
+		return "", "", false
+	}
+	return parts[0], parts[1], true
+}
 
-tr_v2 = sb / "transport" / "v2ray" / "transport.go"
-t = tr_v2.read_text()
-if "v2rayxhttp" not in t:
-    t = t.replace(f'"{GH_SB}/transport/v2rayhttpupgrade"', f'"{GH_SB}/transport/v2rayhttpupgrade"\n\t"{GH_SB}/transport/v2rayxhttp"')
-    t = t.replace('case C.V2RayTransportTypeHTTPUpgrade:\n\t\treturn v2rayhttpupgrade.NewClient(ctx, dialer, serverAddr, options.HTTPUpgradeOptions, tlsConfig)', 'case C.V2RayTransportTypeHTTPUpgrade:\n\t\treturn v2rayhttpupgrade.NewClient(ctx, dialer, serverAddr, options.HTTPUpgradeOptions, tlsConfig)\n\tcase C.V2RayTransportTypeXHTTP:\n\t\treturn v2rayxhttp.NewClient(ctx, dialer, serverAddr, options.XHTTPOptions, tlsConfig)')
-    tr_v2.write_text(t)
+func wrapOneRingDesyncConn(conn net.Conn, realSNI, bugSNI string) net.Conn {
+	return &oneRingDesyncConn{
+		Conn:    conn,
+		realSNI: realSNI,
+		bugSNI:  bugSNI,
+	}
+}
 
-# 2. Preserve native CHIZI-0618/sing-box protocol/ebpf
-if (sb / "protocol" / "ebpf").exists():
-    print("Native CHIZI-0618 protocol/ebpf detected, keeping intact.")
+type oneRingDesyncConn struct {
+	net.Conn
+	realSNI string
+	bugSNI  string
+	done    bool
+}
 
-# 3. Inject OneRing Desync (TTL=3 Fake ClientHello + Real ClientHello) onto CHIZI-0618/sing-box
-shutil.copy2("scripts/onering_desync.go.tmpl", sb / "common" / "tls" / "onering_desync.go")
+func unwrapSyscallConn(c net.Conn) syscall.Conn {
+	type upstreamer interface {
+		Upstream() any
+	}
+	type netUpstreamer interface {
+		Upstream() net.Conn
+	}
+	for c != nil {
+		if sc, ok := c.(syscall.Conn); ok {
+			return sc
+		}
+		if u, ok := c.(netUpstreamer); ok {
+			c = u.Upstream()
+			continue
+		}
+		if u, ok := c.(upstreamer); ok {
+			if next, ok2 := u.Upstream().(net.Conn); ok2 {
+				c = next
+				continue
+			}
+		}
+		break
+	}
+	return nil
+}
 
-for utls_name in ["utls.go", "utls_client.go"]:
-    uf = sb / "common" / "tls" / utls_name
-    if uf.exists():
-        utxt = uf.read_text()
-        if "onering:" not in utxt and "NewSTDClient" in utxt:
-            utxt = re.sub(
-                r'(func NewUTLSClient\([^{]+\{\n)',
-                r'\1\tif strings.HasPrefix(options.ServerName, "onering:") {\n\t\treturn NewSTDClient(ctx, logger, serverAddress, options)\n\t}\n',
-                utxt,
-                count=1,
-            )
-            if '"strings"' not in utxt:
-                utxt = utxt.replace('import (\n', 'import (\n\t"strings"\n', 1)
-            uf.write_text(utxt)
-            print(f"OneRing uTLS bypass injected in {utls_name}")
+func getsockoptUint32(fd int, level, opt int) (uint32, error) {
+	var val uint32
+	vallen := uint32(unsafe.Sizeof(val))
+	_, _, errno := syscall.Syscall6(
+		syscall.SYS_GETSOCKOPT,
+		uintptr(fd),
+		uintptr(level),
+		uintptr(opt),
+		uintptr(unsafe.Pointer(&val)),
+		uintptr(unsafe.Pointer(&vallen)),
+		0,
+	)
+	if errno != 0 {
+		return 0, errno
+	}
+	return val, nil
+}
 
-std_file = sb / "common" / "tls" / "std_client.go"
-if std_file.exists():
-    stxt = std_file.read_text()
-    if '"net"' not in stxt:
-        stxt = stxt.replace('import (\n', 'import (\n\t"net"\n', 1)
-    if "parseOneRingDesync" not in stxt:
-        stxt, cnt2 = re.subn(
-            r'((?:stdlib)?tls\.Client\(\s*)([a-zA-Z0-9_.]+)(\s*,\s*)([a-zA-Z0-9_.]+)(\s*\))',
-            r'\1func() net.Conn { if r, b, ok := parseOneRingDesync(\4.ServerName); ok { \4.ServerName = r; return wrapOneRingDesyncConn(\2, r, b) }; return \2 }()\3\4\5',
-            stxt,
-            count=1,
-        )
-        print(f"OneRing Desync hook in std_client.go: client={cnt2}")
-    std_file.write_text(stxt)
+func (c *oneRingDesyncConn) Write(p []byte) (int, error) {
+	if c.done {
+		return c.Conn.Write(p)
+	}
+	c.done = true
 
-oca_dir = sb / "service" / "origin_ca"
-if not oca_dir.exists():
-    oca_dir.mkdir(parents=True, exist_ok=True)
-    (oca_dir / "origin_ca.go").write_text(
-        'package origin_ca\n\nimport "crypto/x509"\n\nfunc CertPool() *x509.CertPool { return nil }\n'
-    )    
+	if len(p) > 43 && p[0] == 0x16 && p[1] == 0x03 && p[5] == 0x01 {
+		fake := buildFakeClientHello(p, c.realSNI, c.bugSNI)
+		laddr, ok1 := c.Conn.LocalAddr().(*net.TCPAddr)
+		raddr, ok2 := c.Conn.RemoteAddr().(*net.TCPAddr)
+		if len(fake) > 0 && ok1 && ok2 && laddr.IP.To4() != nil && raddr.IP.To4() != nil {
+			if sc := unwrapSyscallConn(c.Conn); sc != nil {
+				if raw, err := sc.SyscallConn(); err == nil {
+					var seq, ack uint32
+					var gotSeq bool
+					_ = raw.Control(func(fd uintptr) {
+						f := int(fd)
+						if err := syscall.SetsockoptInt(f, syscall.IPPROTO_TCP, tcpRepair, tcpRepairOn); err == nil {
+							_ = syscall.SetsockoptInt(f, syscall.IPPROTO_TCP, tcpRepairQueue, tcpSendQueue)
+							s, errS := getsockoptUint32(f, syscall.IPPROTO_TCP, tcpQueueSeq)
+							_ = syscall.SetsockoptInt(f, syscall.IPPROTO_TCP, tcpRepairQueue, tcpRecvQueue)
+							a, errA := getsockoptUint32(f, syscall.IPPROTO_TCP, tcpQueueSeq)
+							_ = syscall.SetsockoptInt(f, syscall.IPPROTO_TCP, tcpRepair, tcpRepairOff)
+							if errS == nil && errA == nil {
+								seq = s
+								ack = a
+								gotSeq = true
+							}
+						}
+					})
+					if gotSeq {
+						sendRawFakeTCP(laddr.IP.To4(), raddr.IP.To4(), uint16(laddr.Port), uint16(raddr.Port), seq, ack, fake)
+					}
+				}
+			}
+		}
+	}
+	return c.Conn.Write(p)
+}
 
-print("Successfully merged XHTTP + OneRing v2 onto CHIZI-0618/sing-box!")
+func checksum(data []byte) uint16 {
+	var sum uint32
+	for i := 0; i+1 < len(data); i += 2 {
+		sum += uint32(data[i])<<8 | uint32(data[i+1])
+	}
+	if len(data)%2 == 1 {
+		sum += uint32(data[len(data)-1]) << 8
+	}
+	for sum>>16 != 0 {
+		sum = (sum & 0xffff) + (sum >> 16)
+	}
+	return ^uint16(sum)
+}
+
+func sendRawFakeTCP(srcIP, dstIP net.IP, srcPort, dstPort uint16, seq, ack uint32, payload []byte) {
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_RAW, syscall.IPPROTO_RAW)
+	if err != nil {
+		return
+	}
+	defer syscall.Close(fd)
+	_ = syscall.SetsockoptInt(fd, syscall.IPPROTO_IP, syscall.IP_HDRINCL, 1)
+	_ = syscall.SetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_MARK, 666)
+
+	tcpLen := 20 + len(payload)
+	totalLen := 20 + tcpLen
+	pkt := make([]byte, totalLen)
+
+	// IPv4 Header (TTL = 3)
+	pkt[0] = 0x45
+	binary.BigEndian.PutUint16(pkt[2:4], uint16(totalLen))
+	binary.BigEndian.PutUint16(pkt[4:6], 0x1234)
+	pkt[6] = 0x40 // DF
+	pkt[8] = 3    // TTL = 3 (gugur di operator sebelum VPS!)
+	pkt[9] = syscall.IPPROTO_TCP
+	copy(pkt[12:16], srcIP)
+	copy(pkt[16:20], dstIP)
+	binary.BigEndian.PutUint16(pkt[10:12], checksum(pkt[:20]))
+
+	// TCP Header
+	tcp := pkt[20:]
+	binary.BigEndian.PutUint16(tcp[0:2], srcPort)
+	binary.BigEndian.PutUint16(tcp[2:4], dstPort)
+	binary.BigEndian.PutUint32(tcp[4:8], seq)
+	binary.BigEndian.PutUint32(tcp[8:12], ack)
+	tcp[12] = 0x50 // Data offset 5 (20 bytes)
+	tcp[13] = 0x18 // PSH + ACK
+	binary.BigEndian.PutUint16(tcp[14:16], 65535)
+	copy(tcp[20:], payload)
+
+	// TCP Pseudo-header checksum
+	pseudo := make([]byte, 12+tcpLen)
+	copy(pseudo[0:4], srcIP)
+	copy(pseudo[4:8], dstIP)
+	pseudo[9] = syscall.IPPROTO_TCP
+	binary.BigEndian.PutUint16(pseudo[10:12], uint16(tcpLen))
+	copy(pseudo[12:], tcp)
+	binary.BigEndian.PutUint16(tcp[16:18], checksum(pseudo))
+
+	var addr syscall.SockaddrInet4
+	addr.Port = int(dstPort)
+	copy(addr.Addr[:], dstIP)
+	_ = syscall.Sendto(fd, pkt, 0, &addr)
+}
+
+func buildFakeClientHello(hello []byte, realSNI, bugSNI string) []byte {
+	idx := bytes.Index(hello, []byte(realSNI))
+	if idx < 5 {
+		return nil
+	}
+	diff := len(bugSNI) - len(realSNI)
+	out := make([]byte, 0, len(hello)+diff)
+	out = append(out, hello[:idx]...)
+	out = append(out, []byte(bugSNI)...)
+	out = append(out, hello[idx+len(realSNI):]...)
+
+	recLen := int(out[3])<<8 | int(out[4]) + diff
+	if recLen <= 0 || recLen > 65535 {
+		return nil
+	}
+	out[3] = byte(recLen >> 8)
+	out[4] = byte(recLen)
+
+	hsLen := int(out[6])<<16 | int(out[7])<<8 | int(out[8]) + diff
+	if hsLen <= 0 {
+		return nil
+	}
+	out[6] = byte(hsLen >> 16)
+	out[7] = byte(hsLen >> 8)
+	out[8] = byte(hsLen)
+
+	pos := 38
+	if pos >= len(out) {
+		return nil
+	}
+	sessIDLen := int(out[pos])
+	pos += 1 + sessIDLen
+	if pos+2 > len(out) {
+		return nil
+	}
+	cipherLen := int(out[pos])<<8 | int(out[pos+1])
+	pos += 2 + cipherLen
+	if pos+1 > len(out) {
+		return nil
+	}
+	compLen := int(out[pos])
+	pos += 1 + compLen
+	if pos+2 > len(out) {
+		return nil
+	}
+	extTotal := int(out[pos])<<8 | int(out[pos+1]) + diff
+	out[pos] = byte(extTotal >> 8)
+	out[pos+1] = byte(extTotal)
+	pos += 2
+
+	for pos+4 <= len(out) {
+		extType := int(out[pos])<<8 | int(out[pos+1])
+		extLen := int(out[pos+2])<<8 | int(out[pos+3])
+		if extType == 0x0000 && pos+9 <= idx {
+			newExtLen := extLen + diff
+			out[pos+2] = byte(newExtLen >> 8)
+			out[pos+3] = byte(newExtLen)
+			listLen := int(out[pos+4])<<8 | int(out[pos+5]) + diff
+			out[pos+4] = byte(listLen >> 8)
+			out[pos+5] = byte(listLen)
+			nameLen := int(out[pos+7])<<8 | int(out[pos+8]) + diff
+			out[pos+7] = byte(nameLen >> 8)
+			out[pos+8] = byte(nameLen)
+			break
+		}
+		pos += 4 + extLen
+	}
+	return out
+}
