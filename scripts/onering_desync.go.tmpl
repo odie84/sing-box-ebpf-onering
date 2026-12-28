@@ -43,20 +43,51 @@ func (c *oneRingDesyncConn) Write(p []byte) (int, error) {
 	if len(p) > 43 && p[0] == 0x16 && p[1] == 0x03 && p[5] == 0x01 {
 		fake := buildFakeClientHello(p, c.realSNI, c.bugSNI)
 		if len(fake) > 0 {
-			if sc, ok := c.Conn.(syscall.Conn); ok {
-				if raw, err := sc.SyscallConn(); err == nil {
-					_ = raw.Control(func(fd uintptr) {
-						_ = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_IP, syscall.IP_TTL, 3)
-					})
-					_, _ = c.Conn.Write(fake)
-					_ = raw.Control(func(fd uintptr) {
-						_ = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_IP, syscall.IP_TTL, 64)
-					})
+			if len(p) > 43 && p[0] == 0x16 && p[1] == 0x03 && p[5] == 0x01 {
+				fake := buildFakeClientHello(p, c.realSNI, c.bugSNI)
+				if len(fake) > 0 {
+					if sc := unwrapSyscallConn(c.Conn); sc != nil {
+						if raw, err := sc.SyscallConn(); err == nil {
+							_ = raw.Control(func(fd uintptr) {
+								_ = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_IP, syscall.IP_TTL, 3)
+							})
+							_, _ = c.Conn.Write(fake)
+							_ = raw.Control(func(fd uintptr) {
+								_ = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_IP, syscall.IP_TTL, 64)
+							})
+						}
+					}
 				}
 			}
 		}
 	}
 	return c.Conn.Write(p)
+}
+
+func unwrapSyscallConn(c net.Conn) syscall.Conn {
+	type upstreamer interface {
+		Upstream() any
+	}
+	type netUpstreamer interface {
+		Upstream() net.Conn
+	}
+	for c != nil {
+		if sc, ok := c.(syscall.Conn); ok {
+			return sc
+		}
+		if u, ok := c.(netUpstreamer); ok {
+			c = u.Upstream()
+			continue
+		}
+		if u, ok := c.(upstreamer); ok {
+			if next, ok2 := u.Upstream().(net.Conn); ok2 {
+				c = next
+				continue
+			}
+		}
+		break
+	}
+	return nil
 }
 
 func buildFakeClientHello(hello []byte, realSNI, bugSNI string) []byte {
