@@ -66,7 +66,7 @@ if "v2rayxhttp" not in t:
 if (sb / "protocol" / "ebpf").exists():
     print("Native CHIZI-0618 protocol/ebpf detected, keeping intact.")
 
-# 3. Inject OneRing Desync (SOCK_RAW + IP_TTL=3 Fake ClientHello + Real ClientHello)
+# 3. Inject OneRing SNI-Bug (onering:real:bug -> SNI = bug, InsecureSkipVerify = true)
 shutil.copy2("scripts/onering_desync.go.tmpl", sb / "common" / "tls" / "onering_desync.go")
 
 for fname in ["std_client.go", "utls_client.go"]:
@@ -75,28 +75,16 @@ for fname in ["std_client.go", "utls_client.go"]:
         txt = fpath.read_text()
         if "parseOneRingDesync" not in txt:
             txt, cnt = re.subn(
-                r'(if serverName == "" && !options\.Insecure && !allowEmptyServerName \{)',
-                r'if _, _orBug, _orOk := parseOneRingDesync(serverName); _orOk {\n\t\tserverName = _orBug\n\t\toptions.Insecure = true\n\t}\n\t\1',
+                r'(ServerName:\s*serverName,)',
+                r'ServerName: func() string { if _, b, ok := parseOneRingDesync(serverName); ok { return b }; return serverName }(),\n\t\tInsecureSkipVerify: options.Insecure || strings.HasPrefix(serverName, "onering:"),',
                 txt,
                 count=1,
             )
+            txt = re.sub(r'\n\s*InsecureSkipVerify:\s*options\.Insecure,', '', txt, count=1)
+            if '"strings"' not in txt:
+                txt = txt.replace('import (\n', 'import (\n\t"strings"\n', 1)
             print(f"OneRing SNI-Bug hook in {fname}: count={cnt}")
             fpath.write_text(txt)
-
-std_file = sb / "common" / "tls" / "std_client.go"
-if std_file.exists():
-    stxt = std_file.read_text()
-    if '"net"' not in stxt:
-        stxt = stxt.replace('import (\n', 'import (\n\t"net"\n', 1)
-    if "parseOneRingDesync" not in stxt:
-        stxt, cnt2 = re.subn(
-            r'((?:stdlib)?tls\.Client\(\s*)([a-zA-Z0-9_.]+)(\s*,\s*)([a-zA-Z0-9_.]+)(\s*\))',
-            r'\1\2\3func() *tls.Config { if _, b, ok := parseOneRingDesync(\4.ServerName); ok { cp := \4.Clone(); cp.ServerName = b; cp.InsecureSkipVerify = true; return cp }; return \4 }()\5',
-            stxt,
-            count=1,
-        )
-        print(f"OneRing SNI-Bug hook in std_client.go: client={cnt2}")
-    std_file.write_text(stxt)
 
 oca_dir = sb / "service" / "origin_ca"
 if not oca_dir.exists():
