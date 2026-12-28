@@ -1,20 +1,9 @@
 package tls
 
 import (
-	"bytes"
 	"net"
 	"strings"
-	"syscall"
-	"unsafe"
-)
-
-const (
-	tcpRepair         = 19
-	tcpRepairQueue    = 20
-	tcpQueueSeq       = 21
-	tcpRepairOn       = 1
-	tcpRepairOffNoDup = -1
-	tcpSendQueue      = 2
+	"time"
 )
 
 func parseOneRingDesync(sni string) (realSNI, bugSNI string, ok bool) {
@@ -43,7 +32,7 @@ type oneRingDesyncConn struct {
 	done    bool
 }
 
-func unwrapSyscallConn(c net.Conn) syscall.Conn {
+func unwrapTCPConn(c net.Conn) *net.TCPConn {
 	type upstreamer interface {
 		Upstream() any
 	}
@@ -51,8 +40,8 @@ func unwrapSyscallConn(c net.Conn) syscall.Conn {
 		Upstream() net.Conn
 	}
 	for c != nil {
-		if sc, ok := c.(syscall.Conn); ok {
-			return sc
+		if tc, ok := c.(*net.TCPConn); ok {
+			return tc
 		}
 		if u, ok := c.(netUpstreamer); ok {
 			c = u.Upstream()
@@ -69,136 +58,24 @@ func unwrapSyscallConn(c net.Conn) syscall.Conn {
 	return nil
 }
 
-func getsockoptUint32(fd int, level, opt int) (uint32, error) {
-	var val uint32
-	vallen := uint32(unsafe.Sizeof(val))
-	_, _, errno := syscall.Syscall6(
-		syscall.SYS_GETSOCKOPT,
-		uintptr(fd),
-		uintptr(level),
-		uintptr(opt),
-		uintptr(unsafe.Pointer(&val)),
-		uintptr(unsafe.Pointer(&vallen)),
-		0,
-	)
-	if errno != 0 {
-		return 0, errno
-	}
-	return val, nil
-}
-
 func (c *oneRingDesyncConn) Write(p []byte) (int, error) {
 	if c.done {
 		return c.Conn.Write(p)
 	}
 	c.done = true
 
-	if len(p) > 43 && p[0] == 0x16 && p[1] == 0x03 && p[5] == 0x01 {
-		fake := buildFakeClientHello(p, c.realSNI, c.bugSNI)
-		if len(fake) > 0 {
-			if sc := unwrapSyscallConn(c.Conn); sc != nil {
-				if raw, err := sc.SyscallConn(); err == nil {
-					var seqBefore uint32
-					var repairOK bool
-					_ = raw.Control(func(fd uintptr) {
-						f := int(fd)
-						if err := syscall.SetsockoptInt(f, syscall.IPPROTO_TCP, tcpRepair, tcpRepairOn); err == nil {
-							_ = syscall.SetsockoptInt(f, syscall.IPPROTO_TCP, tcpRepairQueue, tcpSendQueue)
-							if s, err2 := getsockoptUint32(f, syscall.IPPROTO_TCP, tcpQueueSeq); err2 == nil {
-								seqBefore = s
-								repairOK = true
-							}
-							_ = syscall.SetsockoptInt(f, syscall.IPPROTO_TCP, tcpRepair, tcpRepairOffNoDup)
-						}
-						_ = syscall.SetsockoptInt(f, syscall.IPPROTO_IP, syscall.IP_TTL, 3)
-					})
-
-					_, _ = c.Conn.Write(fake)
-
-					_ = raw.Control(func(fd uintptr) {
-						f := int(fd)
-						_ = syscall.SetsockoptInt(f, syscall.IPPROTO_IP, syscall.IP_TTL, 64)
-						if repairOK {
-							if err := syscall.SetsockoptInt(f, syscall.IPPROTO_TCP, tcpRepair, tcpRepairOn); err == nil {
-								_ = syscall.SetsockoptInt(f, syscall.IPPROTO_TCP, tcpRepairQueue, tcpSendQueue)
-								_ = syscall.SetsockoptInt(f, syscall.IPPROTO_TCP, tcpQueueSeq, int(seqBefore))
-								_ = syscall.SetsockoptInt(f, syscall.IPPROTO_TCP, tcpRepair, tcpRepairOffNoDup)
-							}
-						}
-					})
-				}
-			}
+	// Pecah TLS ClientHello menjadi 2 segmen TCP terpisah dengan TCP_NODELAY
+	if len(p) > 10 && p[0] == 0x16 && p[1] == 0x03 && p[5] == 0x01 {
+		if tc := unwrapTCPConn(c.Conn); tc != nil {
+			_ = tc.SetNoDelay(true)
 		}
+		n1, err := c.Conn.Write(p[:2])
+		if err != nil {
+			return n1, err
+		}
+		time.Sleep(2 * time.Millisecond)
+		n2, err := c.Conn.Write(p[2:])
+		return n1 + n2, err
 	}
 	return c.Conn.Write(p)
-}
-
-func buildFakeClientHello(hello []byte, realSNI, bugSNI string) []byte {
-	idx := bytes.Index(hello, []byte(realSNI))
-	if idx < 5 {
-		return nil
-	}
-	diff := len(bugSNI) - len(realSNI)
-	out := make([]byte, 0, len(hello)+diff)
-	out = append(out, hello[:idx]...)
-	out = append(out, []byte(bugSNI)...)
-	out = append(out, hello[idx+len(realSNI):]...)
-
-	recLen := int(out[3])<<8 | int(out[4]) + diff
-	if recLen <= 0 || recLen > 65535 {
-		return nil
-	}
-	out[3] = byte(recLen >> 8)
-	out[4] = byte(recLen)
-
-	hsLen := int(out[6])<<16 | int(out[7])<<8 | int(out[8]) + diff
-	if hsLen <= 0 {
-		return nil
-	}
-	out[6] = byte(hsLen >> 16)
-	out[7] = byte(hsLen >> 8)
-	out[8] = byte(hsLen)
-
-	pos := 38
-	if pos >= len(out) {
-		return nil
-	}
-	sessIDLen := int(out[pos])
-	pos += 1 + sessIDLen
-	if pos+2 > len(out) {
-		return nil
-	}
-	cipherLen := int(out[pos])<<8 | int(out[pos+1])
-	pos += 2 + cipherLen
-	if pos+1 > len(out) {
-		return nil
-	}
-	compLen := int(out[pos])
-	pos += 1 + compLen
-	if pos+2 > len(out) {
-		return nil
-	}
-	extTotal := int(out[pos])<<8 | int(out[pos+1]) + diff
-	out[pos] = byte(extTotal >> 8)
-	out[pos+1] = byte(extTotal)
-	pos += 2
-
-	for pos+4 <= len(out) {
-		extType := int(out[pos])<<8 | int(out[pos+1])
-		extLen := int(out[pos+2])<<8 | int(out[pos+3])
-		if extType == 0x0000 && pos+9 <= idx {
-			newExtLen := extLen + diff
-			out[pos+2] = byte(newExtLen >> 8)
-			out[pos+3] = byte(newExtLen)
-			listLen := int(out[pos+4])<<8 | int(out[pos+5]) + diff
-			out[pos+4] = byte(listLen >> 8)
-			out[pos+5] = byte(listLen)
-			nameLen := int(out[pos+7])<<8 | int(out[pos+8]) + diff
-			out[pos+7] = byte(nameLen >> 8)
-			out[pos+8] = byte(nameLen)
-			break
-		}
-		pos += 4 + extLen
-	}
-	return out
 }
