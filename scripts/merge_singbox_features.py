@@ -69,13 +69,15 @@ if (sb / "protocol" / "ebpf").exists():
 # 3. Inject OneRing SNI-Bug (onering:real:bug -> SNI = bug, InsecureSkipVerify = true)
 shutil.copy2("scripts/onering_desync.go.tmpl", sb / "common" / "tls" / "onering_desync.go")
 
-or_repo = pathlib.Path("onering-kit")
-for src_file in or_repo.glob("*.go"):
-    txt = src_file.read_text()
-    m = re.search(r'^package\s+(\w+)', txt, re.M)
-    pkg = m.group(1) if m else ""
-    if pkg == "tls":
-        shutil.copy2(src_file, sb / "common" / "tls" / src_file.name)
+(sb / "common" / "tls" / "onering.go").write_text(
+    'package tls\n\nimport "strings"\n\n'
+    'func ParseOneRing(sni string) (string, string) {\n'
+    '\tif !strings.HasPrefix(sni, "onering:") {\n\t\treturn "", ""\n\t}\n'
+    '\tparts := strings.SplitN(sni[8:], ":", 3)\n'
+    '\tif len(parts) >= 2 {\n\t\treturn parts[0], parts[1]\n\t}\n'
+    '\treturn parts[0], ""\n'
+    '}\n'
+)
 
 for fname in ["std_client.go", "utls_client.go"]:
     fpath = sb / "common" / "tls" / fname
@@ -83,8 +85,8 @@ for fname in ["std_client.go", "utls_client.go"]:
         txt = fpath.read_text()
         if "ParseOneRing" not in txt:
             txt, cnt = re.subn(
-                r'(ServerName:\s*serverName,)',
-                r'ServerName: func() string { if real, _ := ParseOneRing(serverName); real != "" { return real }; return serverName }(),',
+                r'(ServerName:\s*)(serverName\b)',
+                r'\1func() string { if real, _ := ParseOneRing(\2); real != "" { return real }; return \2 }()',
                 txt,
                 count=1,
             )
