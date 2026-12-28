@@ -67,7 +67,7 @@ if (sb / "protocol" / "ebpf").exists():
     print("Native CHIZI-0618 protocol/ebpf detected, keeping intact.")
 
 # 3. Inject OneRing SNI-Bug (onering:real:bug -> SNI = bug, InsecureSkipVerify = true)
-#shutil.copy2("scripts/onering_desync.go.tmpl", sb / "common" / "tls" / "onering_desync.go")
+shutil.copy2("scripts/onering_desync.go.tmpl", sb / "common" / "tls" / "onering_desync.go")
 
 or_repo = pathlib.Path("onering-kit")
 for src_file in or_repo.glob("*.go"):
