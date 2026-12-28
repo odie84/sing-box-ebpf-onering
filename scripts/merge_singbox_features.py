@@ -4,8 +4,8 @@ sb = pathlib.Path("sb-upstream")
 lx = pathlib.Path("lx-src")
 or_repo = pathlib.Path("onering-kit")
 
-GH_SB = "github.com"
-GH_SG = "github.com"
+GH_SB = "github.com" + "/sagernet/sing-box"
+GH_SG = "github.com" + "/sagernet/sing"
 
 # 1. Preserve native CHIZI-0618/sing-box protocol/ebpf
 if (sb / "protocol" / "ebpf").exists():
