@@ -69,6 +69,7 @@ if (sb / "protocol" / "ebpf").exists():
 # 3. Inject OneRing SNI-Bug (onering:real:bug -> SNI = bug, InsecureSkipVerify = true)
 shutil.copy2("scripts/onering_desync.go.tmpl", sb / "common" / "tls" / "onering_desync.go")
 
+# 3. Inject OneRing SNI-Bug (onering:real:bug -> SNI = bug, InsecureSkipVerify = true)
 (sb / "common" / "tls" / "onering.go").write_text(
     'package tls\n\nimport "strings"\n\n'
     'func ParseOneRing(sni string) (string, string) {\n'
@@ -83,17 +84,22 @@ for fname in ["std_client.go", "utls_client.go"]:
     fpath = sb / "common" / "tls" / fname
     if fpath.exists():
         txt = fpath.read_text()
-        for line in txt.splitlines():
-            if "ServerName" in line:
-                print(f"[{fname}] {line.strip()}")
         if "ParseOneRing" not in txt:
             txt, cnt = re.subn(
                 r'(ServerName\s*[:=]\s*)([^\n,}]+)',
-                r'\1func() string { _s := \2; if real, _ := ParseOneRing(_s); real != "" { return real }; return _s }()',
+                r'\1func() string { _s := \2; if _, bug := ParseOneRing(_s); bug != "" { return bug }; return _s }()',
                 txt,
                 count=1,
             )
-            print(f"OneRing jhopan hook in {fname}: count={cnt}")
+            txt = re.sub(
+                r'(InsecureSkipVerify\s*[:=]\s*)([^\n,}]+)',
+                r'\1(\2 || strings.HasPrefix(serverName, "onering:"))',
+                txt,
+                count=1,
+            )
+            if '"strings"' not in txt:
+                txt = txt.replace('import (\n', 'import (\n\t"strings"\n', 1)
+            print(f"OneRing SNI-Bug hook in {fname}: count={cnt}")
             fpath.write_text(txt)
 
 oca_dir = sb / "service" / "origin_ca"
