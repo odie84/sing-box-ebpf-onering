@@ -87,7 +87,7 @@ for fname in ["std_client.go", "utls_client.go"]:
             if "ServerName" in line:
                 print(f"[{fname}] {line.strip()}")
         if "ParseOneRing" not in txt:
-                txt, cnt = re.subn(
+            txt, cnt = re.subn(
                 r'(ServerName\s*[:=]\s*)([^\n,}]+)',
                 r'\1func() string { _s := \2; if real, _ := ParseOneRing(_s); real != "" { return real }; return _s }()',
                 txt,
