@@ -67,23 +67,28 @@ if (sb / "protocol" / "ebpf").exists():
     print("Native CHIZI-0618 protocol/ebpf detected, keeping intact.")
 
 # 3. Inject OneRing SNI-Bug (onering:real:bug -> SNI = bug, InsecureSkipVerify = true)
-shutil.copy2("scripts/onering_desync.go.tmpl", sb / "common" / "tls" / "onering_desync.go")
+#shutil.copy2("scripts/onering_desync.go.tmpl", sb / "common" / "tls" / "onering_desync.go")
+
+or_repo = pathlib.Path("onering-kit")
+for src_file in or_repo.glob("*.go"):
+    txt = src_file.read_text()
+    m = re.search(r'^package\s+(\w+)', txt, re.M)
+    pkg = m.group(1) if m else ""
+    if pkg == "tls":
+        shutil.copy2(src_file, sb / "common" / "tls" / src_file.name)
 
 for fname in ["std_client.go", "utls_client.go"]:
     fpath = sb / "common" / "tls" / fname
     if fpath.exists():
         txt = fpath.read_text()
-        if "parseOneRingDesync" not in txt:
+        if "ParseOneRing" not in txt:
             txt, cnt = re.subn(
                 r'(ServerName:\s*serverName,)',
-                r'ServerName: func() string { if _, b, ok := parseOneRingDesync(serverName); ok { return b }; return serverName }(),\n\t\tInsecureSkipVerify: options.Insecure || strings.HasPrefix(serverName, "onering:"),',
+                r'ServerName: func() string { if real, _ := ParseOneRing(serverName); real != "" { return real }; return serverName }(),',
                 txt,
                 count=1,
             )
-            txt = re.sub(r'\n\s*InsecureSkipVerify:\s*options\.Insecure,', '', txt, count=1)
-            if '"strings"' not in txt:
-                txt = txt.replace('import (\n', 'import (\n\t"strings"\n', 1)
-            print(f"OneRing SNI-Bug hook in {fname}: count={cnt}")
+            print(f"OneRing jhopan hook in {fname}: count={cnt}")
             fpath.write_text(txt)
 
 oca_dir = sb / "service" / "origin_ca"
