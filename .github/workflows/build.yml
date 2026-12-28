@@ -36,7 +36,7 @@ jobs:
         run: |
           GH_BASE="https://github.com"
           git clone --depth 1 -b ebpf-inbound "${GH_BASE}/CHIZI-0618/sing-box.git" sb-upstream
-          git clone --depth 1 "${GH_BASE}/Leadaxe/sing-box-lx.git" lx-src
+          git clone --depth 1 -b v1.14.10-lx.59 "${GH_BASE}/Leadaxe/sing-box-lx.git" lx-src
           git clone --depth 1 "${GH_BASE}/jhopan/singbox-onering.git" onering-kit
           
       - name: Merge XHTTP & OneRing Desync
