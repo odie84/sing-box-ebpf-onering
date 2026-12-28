@@ -69,21 +69,19 @@ if (sb / "protocol" / "ebpf").exists():
 # 3. Inject OneRing Desync (SOCK_RAW + IP_TTL=3 Fake ClientHello + Real ClientHello)
 shutil.copy2("scripts/onering_desync.go.tmpl", sb / "common" / "tls" / "onering_desync.go")
 
-for utls_name in ["utls.go", "utls_client.go"]:
-    uf = sb / "common" / "tls" / utls_name
-    if uf.exists():
-        utxt = uf.read_text()
-        if "onering:" not in utxt and "NewSTDClient" in utxt:
-            utxt = re.sub(
-                r'(func NewUTLSClient\([^{]+\{\n)',
-                r'\1\tif strings.HasPrefix(options.ServerName, "onering:") {\n\t\treturn NewSTDClient(ctx, logger, serverAddress, options)\n\t}\n',
-                utxt,
+for fname in ["std_client.go", "utls_client.go"]:
+    fpath = sb / "common" / "tls" / fname
+    if fpath.exists():
+        txt = fpath.read_text()
+        if "parseOneRingDesync" not in txt:
+            txt, cnt = re.subn(
+                r'(if serverName == "" && !options\.Insecure && !allowEmptyServerName \{)',
+                r'if _, _orBug, _orOk := parseOneRingDesync(serverName); _orOk {\n\t\tserverName = _orBug\n\t\toptions.Insecure = true\n\t}\n\t\1',
+                txt,
                 count=1,
             )
-            if '"strings"' not in utxt:
-                utxt = utxt.replace('import (\n', 'import (\n\t"strings"\n', 1)
-            uf.write_text(utxt)
-            print(f"OneRing uTLS bypass injected in {utls_name}")
+            print(f"OneRing SNI-Bug hook in {fname}: count={cnt}")
+            fpath.write_text(txt)
 
 std_file = sb / "common" / "tls" / "std_client.go"
 if std_file.exists():
