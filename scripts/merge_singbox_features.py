@@ -93,7 +93,7 @@ if std_file.exists():
     if "parseOneRingDesync" not in stxt:
         stxt, cnt2 = re.subn(
             r'((?:stdlib)?tls\.Client\(\s*)([a-zA-Z0-9_.]+)(\s*,\s*)([a-zA-Z0-9_.]+)(\s*\))',
-            r'\1\2\3func() *stdlibtls.Config { if _, b, ok := parseOneRingDesync(\4.ServerName); ok { cp := \4.Clone(); cp.ServerName = b; cp.InsecureSkipVerify = true; return cp }; return \4 }()\5',
+            r'\1\2\3func() *tls.Config { if _, b, ok := parseOneRingDesync(\4.ServerName); ok { cp := \4.Clone(); cp.ServerName = b; cp.InsecureSkipVerify = true; return cp }; return \4 }()\5',
             stxt,
             count=1,
         )
