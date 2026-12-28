@@ -5,6 +5,16 @@ import (
 	"net"
 	"strings"
 	"syscall"
+	"unsafe"
+)
+
+const (
+	tcpRepair         = 19
+	tcpRepairQueue    = 20
+	tcpQueueSeq       = 21
+	tcpRepairOn       = 1
+	tcpRepairOffNoDup = -1
+	tcpSendQueue      = 2
 )
 
 func parseOneRingDesync(sni string) (realSNI, bugSNI string, ok bool) {
@@ -33,37 +43,6 @@ type oneRingDesyncConn struct {
 	done    bool
 }
 
-func (c *oneRingDesyncConn) Write(p []byte) (int, error) {
-	if c.done {
-		return c.Conn.Write(p)
-	}
-	c.done = true
-
-	// Pastikan paket pertama adalah TLS ClientHello (0x16 0x03 ... 0x01)
-	if len(p) > 43 && p[0] == 0x16 && p[1] == 0x03 && p[5] == 0x01 {
-		fake := buildFakeClientHello(p, c.realSNI, c.bugSNI)
-		if len(fake) > 0 {
-			if len(p) > 43 && p[0] == 0x16 && p[1] == 0x03 && p[5] == 0x01 {
-				fake := buildFakeClientHello(p, c.realSNI, c.bugSNI)
-				if len(fake) > 0 {
-					if sc := unwrapSyscallConn(c.Conn); sc != nil {
-						if raw, err := sc.SyscallConn(); err == nil {
-							_ = raw.Control(func(fd uintptr) {
-								_ = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_IP, syscall.IP_TTL, 3)
-							})
-							_, _ = c.Conn.Write(fake)
-							_ = raw.Control(func(fd uintptr) {
-								_ = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_IP, syscall.IP_TTL, 64)
-							})
-						}
-					}
-				}
-			}
-		}
-	}
-	return c.Conn.Write(p)
-}
-
 func unwrapSyscallConn(c net.Conn) syscall.Conn {
 	type upstreamer interface {
 		Upstream() any
@@ -90,6 +69,70 @@ func unwrapSyscallConn(c net.Conn) syscall.Conn {
 	return nil
 }
 
+func getsockoptUint32(fd int, level, opt int) (uint32, error) {
+	var val uint32
+	vallen := uint32(unsafe.Sizeof(val))
+	_, _, errno := syscall.Syscall6(
+		syscall.SYS_GETSOCKOPT,
+		uintptr(fd),
+		uintptr(level),
+		uintptr(opt),
+		uintptr(unsafe.Pointer(&val)),
+		uintptr(unsafe.Pointer(&vallen)),
+		0,
+	)
+	if errno != 0 {
+		return 0, errno
+	}
+	return val, nil
+}
+
+func (c *oneRingDesyncConn) Write(p []byte) (int, error) {
+	if c.done {
+		return c.Conn.Write(p)
+	}
+	c.done = true
+
+	if len(p) > 43 && p[0] == 0x16 && p[1] == 0x03 && p[5] == 0x01 {
+		fake := buildFakeClientHello(p, c.realSNI, c.bugSNI)
+		if len(fake) > 0 {
+			if sc := unwrapSyscallConn(c.Conn); sc != nil {
+				if raw, err := sc.SyscallConn(); err == nil {
+					var seqBefore uint32
+					var repairOK bool
+					_ = raw.Control(func(fd uintptr) {
+						f := int(fd)
+						if err := syscall.SetsockoptInt(f, syscall.IPPROTO_TCP, tcpRepair, tcpRepairOn); err == nil {
+							_ = syscall.SetsockoptInt(f, syscall.IPPROTO_TCP, tcpRepairQueue, tcpSendQueue)
+							if s, err2 := getsockoptUint32(f, syscall.IPPROTO_TCP, tcpQueueSeq); err2 == nil {
+								seqBefore = s
+								repairOK = true
+							}
+							_ = syscall.SetsockoptInt(f, syscall.IPPROTO_TCP, tcpRepair, tcpRepairOffNoDup)
+						}
+						_ = syscall.SetsockoptInt(f, syscall.IPPROTO_IP, syscall.IP_TTL, 3)
+					})
+
+					_, _ = c.Conn.Write(fake)
+
+					_ = raw.Control(func(fd uintptr) {
+						f := int(fd)
+						_ = syscall.SetsockoptInt(f, syscall.IPPROTO_IP, syscall.IP_TTL, 64)
+						if repairOK {
+							if err := syscall.SetsockoptInt(f, syscall.IPPROTO_TCP, tcpRepair, tcpRepairOn); err == nil {
+								_ = syscall.SetsockoptInt(f, syscall.IPPROTO_TCP, tcpRepairQueue, tcpSendQueue)
+								_ = syscall.SetsockoptInt(f, syscall.IPPROTO_TCP, tcpQueueSeq, int(seqBefore))
+								_ = syscall.SetsockoptInt(f, syscall.IPPROTO_TCP, tcpRepair, tcpRepairOffNoDup)
+							}
+						}
+					})
+				}
+			}
+		}
+	}
+	return c.Conn.Write(p)
+}
+
 func buildFakeClientHello(hello []byte, realSNI, bugSNI string) []byte {
 	idx := bytes.Index(hello, []byte(realSNI))
 	if idx < 5 {
@@ -101,7 +144,6 @@ func buildFakeClientHello(hello []byte, realSNI, bugSNI string) []byte {
 	out = append(out, []byte(bugSNI)...)
 	out = append(out, hello[idx+len(realSNI):]...)
 
-	// Sesuaikan TLS Record Length (bytes 3..4) dan Handshake Length (bytes 6..8)
 	recLen := int(out[3])<<8 | int(out[4]) + diff
 	if recLen <= 0 || recLen > 65535 {
 		return nil
@@ -117,7 +159,6 @@ func buildFakeClientHello(hello []byte, realSNI, bugSNI string) []byte {
 	out[7] = byte(hsLen >> 8)
 	out[8] = byte(hsLen)
 
-	// Sesuaikan panjang Extensions dan SNI extension sebelum idx
 	pos := 38
 	if pos >= len(out) {
 		return nil
@@ -145,7 +186,7 @@ func buildFakeClientHello(hello []byte, realSNI, bugSNI string) []byte {
 	for pos+4 <= len(out) {
 		extType := int(out[pos])<<8 | int(out[pos+1])
 		extLen := int(out[pos+2])<<8 | int(out[pos+3])
-		if extType == 0x0000 && pos+9 <= idx { // SNI Extension
+		if extType == 0x0000 && pos+9 <= idx {
 			newExtLen := extLen + diff
 			out[pos+2] = byte(newExtLen >> 8)
 			out[pos+3] = byte(newExtLen)
