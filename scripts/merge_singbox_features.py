@@ -83,10 +83,13 @@ for fname in ["std_client.go", "utls_client.go"]:
     fpath = sb / "common" / "tls" / fname
     if fpath.exists():
         txt = fpath.read_text()
+        for line in txt.splitlines():
+            if "ServerName" in line:
+                print(f"[{fname}] {line.strip()}")
         if "ParseOneRing" not in txt:
-            txt, cnt = re.subn(
-                r'(ServerName:\s*)(serverName\b)',
-                r'\1func() string { if real, _ := ParseOneRing(\2); real != "" { return real }; return \2 }()',
+                txt, cnt = re.subn(
+                r'(ServerName\s*[:=]\s*)([^\n,}]+)',
+                r'\1func() string { _s := \2; if real, _ := ParseOneRing(_s); real != "" { return real }; return _s }()',
                 txt,
                 count=1,
             )
