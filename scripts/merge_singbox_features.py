@@ -105,7 +105,7 @@ for fname in ["std_client.go", "utls_client.go"]:
                 print(f"OneRing jhopan hook (options.ServerName) in {fname}: OK")
             else:
                 txt, cnt = re.subn(
-                    r'(\bServerName:\s*)([^\n,}]+)',
+                    r'(\bServerName\s*[:=]\s*)([^\n,}]+)',
                     r'\1func() string { _s := \2; if real, _ := ParseOneRing(_s); real != "" { return real }; return _s }()',
                     txt,
                 )
